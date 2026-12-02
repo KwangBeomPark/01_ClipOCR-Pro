@@ -7,7 +7,7 @@
 ; so --health-check and --ocr-file never terminate a running tray instance.
 #SingleInstance Off
 ;@Ahk2Exe-SetMainIcon ..\assets\ClipOCR-Pro.ico
-;@Ahk2Exe-SetVersion 1.7.2.0
+;@Ahk2Exe-SetVersion 1.7.3.0
 ; CLI modes exit before any window or hotkey exists and must never show a dialog: this runs before
 ; the includes and globals so an error anywhere in startup ends the process with a FAIL line.
 global CLI_MODE := (A_Args.Length > 0 && (A_Args[1] == "--health-check" || A_Args[1] == "--ocr-file")) ? A_Args[1] : ""
@@ -21,7 +21,7 @@ if (CLI_MODE != "")
 
 ; ── App metadata ──
 global APP_NAME := "ClipOCR-Pro"
-global APP_VERSION := "1.7.2"
+global APP_VERSION := "1.7.3"
 global APP_ICON_PATH := A_IsCompiled ? A_ScriptFullPath : A_ScriptDir "\..\assets\ClipOCR-Pro.ico"
 global APP_SOURCE_ICON_PATH := A_ScriptDir "\..\assets\ClipOCR-Pro.ico"
 global GITHUB_RELEASES_URL := "https://github.com/KwangBeomPark/01_ClipOCR-Pro/releases"
@@ -37,6 +37,20 @@ global TEXT_TRANSLATE_FONT_SIZE_DEFAULT := 10
 global APP_TEMP_DIR := GetAppTempDir()
 global bmcBtnPath := APP_TEMP_DIR "\bmc_btn.png"
 global githubIconPath := ""
+
+; Default runtime/setting globals initialized before CLI handlers (--health-check exits early at line 58).
+global REG_PATH := "HKCU\Software\ScreenClipTool"
+global TEXT_TRANSLATE_MAX_CHARS := 5000 ; Safe maximum length for Google Text Translation GET requests
+global TEXT_TRANSLATE_LANG := "ko"
+global TEXT_TRANSLATE_FONT_SIZE := TEXT_TRANSLATE_FONT_SIZE_DEFAULT
+global MANUAL_LANG := GetDefaultUILang() ; Also used as the general UI language for core tooltips
+global TRANSLATE_CONSENT := false ; One-time consent before sending data to external translation services
+global TextTranslatePopupHwnd := 0
+global CAPTURE_IN_PROGRESS := false
+global CAPTURE_CANCELLED := false
+global SELECTED_TRANSLATE_STATE := { seq: 0, req: 0, sourceText: "", copyInProgress: false, timerFn: 0 }
+global MAIL_SIZE_CHECK_RUNNING := false
+global CLIPBOARD_OP_IN_PROGRESS := false
 
 ; Callable before the globals above exist (CLI error handlers run that early).
 GetAppTempDir() {
@@ -252,24 +266,18 @@ global WINDOW_BORDER_WIDTH := 1 ; Floating capture window border width (px)
 global WINDOW_BORDER_COLOR := "000000" ; Floating capture window border color (RGB hex)
 global ANNOTATION_BORDER_WIDTH := 3 ; Red annotation rectangle width (px)
 global UNDO_MAX := 5            ; Maximum undo steps
-global TEXT_TRANSLATE_MAX_CHARS := 5000 ; Safe maximum length for Google Text Translation GET requests
 global MAIL_COPY_TIMEOUT_SECONDS := 3
 global MAIL_SUBJECT_ALLOWANCE_BYTES := 8 * 1024
 global MAIL_HEADER_ALLOWANCE_BYTES := 64 * 1024
 global MAIL_ENCODING_FACTOR := 1.37
 
 ; ── User settings: keep the Registry path name for backward compatibility ──
-global REG_PATH := "HKCU\Software\ScreenClipTool"
 global CLIP_WIDTH := 1000
 global COPY_OUTLINE_ENABLED := false
 global SAVE_IMAGE_FORMAT := "png" ; Ctrl+S output format: jpg or png
 global JPG_QUALITY := 90 ; Ctrl+S JPG save and size-estimate quality
-global TEXT_TRANSLATE_LANG := "ko"
 global TEXT_TRANSLATE_HOTKEY := "#CapsLock"
-global TEXT_TRANSLATE_FONT_SIZE := TEXT_TRANSLATE_FONT_SIZE_DEFAULT
 global IMAGE_TRANSLATE_LANGS := "ko,en,pl"
-global MANUAL_LANG := GetDefaultUILang() ; Also used as the general UI language for core tooltips
-global TRANSLATE_CONSENT := false ; One-time consent before sending data to external translation services
 global SAVE_FOLDER := "" ; Ctrl+S save destination; empty means Desktop (backward compatible)
 global SAVE_FOLDER_SOURCE := "desktop"
 global AUTO_CLIPBOARD := true
@@ -279,7 +287,6 @@ global OCR_LANGUAGES := "ko-KR,en-US"
 
 ; ── Runtime state ──
 global TRAY_TEXT_TRANSLATE_ITEM := ""
-global TextTranslatePopupHwnd := 0
 global OcrResultPopupHwnd := 0
 global OCR_EXTRACT_SEQ := 0
 global DashboardHwnd := 0
@@ -289,7 +296,6 @@ global ANNOTATION_TARGET_HWND := 0
 global TEXT_SOURCE_LAST_HWND := 0
 global TEMP_FILES := []
 global ENABLE_BMC_AUTO_DOWNLOAD := false
-global MAIL_SIZE_CHECK_RUNNING := false
 global UPDATE_CHECK_STATE := { status: "idle", latestVersion: "", releaseUrl: GITHUB_RELEASES_URL,
     downloadUrl: "", assetName: "", assetSize: 0, sha256: "", lastError: "", request: 0, startedTick: 0,
     statusCtrl: 0, detailCtrl: 0, updateBtn: 0, dashboardHwnd: 0 }
@@ -428,7 +434,7 @@ try {
 A_IconTip := APP_NAME
 Tray := A_TrayMenu
 Tray.Delete()
-Tray.Add("📸 Capture (Win+Drag)", StartConfiguredCapture)
+Tray.Add("📸 Capture (Win+Left-Drag)", StartTrayCapture)
 TRAY_TEXT_TRANSLATE_ITEM := "🌐 Translate Selected Text (" GetTextTranslateHotkeyLabel(TEXT_TRANSLATE_HOTKEY) ")"
 Tray.Add(TRAY_TEXT_TRANSLATE_ITEM, (*) => TranslateSelectedText(true))
 Tray.Add("⚙️ Preferences & About", (*) => ShowDashboardDialog())
@@ -568,7 +574,11 @@ OnMessage(0x0204, WM_RBUTTONDOWN)     ; WM_RBUTTONDOWN (right click)
 ; Hotkeys
 $^#0:: EstimateOutlookWebMailSize()
 
-#HotIf WinActive("ScreenClippingWindow ahk_class AutoHotkeyGUI")
+#HotIf CAPTURE_IN_PROGRESS
+Esc:: CancelActiveCapture()
+#HotIf
+
+#HotIf !CAPTURE_IN_PROGRESS && WinActive("ScreenClippingWindow ahk_class AutoHotkeyGUI")
 ^c:: SCW_Win2Clipboard()
 ^s:: SCW_Win2File()
 ^z:: SCW_Undo()
@@ -587,9 +597,19 @@ Esc:: SCW_CloseWin()
 ^Esc:: SCW_CloseAll() ; Ctrl+Esc -> close all
 #HotIf
 
+CancelActiveCapture(*) {
+    global CAPTURE_CANCELLED
+    CAPTURE_CANCELLED := true
+}
+
 StartConfiguredCapture(*) {
     global AUTO_CLIPBOARD
-    ScreenClip2Win(AUTO_CLIPBOARD ? 1 : 0)
+    ScreenClip2Win(AUTO_CLIPBOARD ? 1 : 0, false)
+}
+
+StartTrayCapture(*) {
+    global AUTO_CLIPBOARD
+    ScreenClip2Win(AUTO_CLIPBOARD ? 1 : 0, true)
 }
 
 ApplyCaptureHotkey() {
@@ -608,26 +628,45 @@ ApplyCaptureHotkey() {
  * 지정한 화면 영역을 캡처하여 항상-위 플로팅 이미지 창을 생성하는 핵심 함수
  * Captures a selected screen area and displays it in a floating always-on-top window.
  * @param {Integer} clipToClipboard - 1인 경우 클립보드로 자동 복사 수행 / Auto-copy to clipboard if 1
+ * @param {Boolean} fromTray - 트레이 메뉴에서 시작한 경우 true (클릭 대기 오버레이 사용) / True when launched from tray menu
  * @returns {None}
  */
-ScreenClip2Win(clipToClipboard := 0) {
-    EnsurePerMonitorDpiAwareness()
-    Area := SelectArea()
-    if (Area.W < 10 || Area.H < 10)
+ScreenClip2Win(clipToClipboard := 0, fromTray := false) {
+    global CAPTURE_IN_PROGRESS, CAPTURE_CANCELLED
+    if CAPTURE_IN_PROGRESS
         return
+    CAPTURE_IN_PROGRESS := true
+    CAPTURE_CANCELLED := false
+    try {
+        EnsurePerMonitorDpiAwareness()
+        Area := SelectArea(fromTray)
+        if (Area.reason == "esc")
+            return
+        if (Area.reason == "timeout") {
+            ShowTimedTooltip(UIText("capture_timeout"), 2200)
+            return
+        }
+        if (Area.reason != "ok" || Area.W < 10 || Area.H < 10) {
+            ShowTimedTooltip(UIText("capture_drag_hint"), 2200)
+            return
+        }
 
-    pBitmap := Gdip_BitmapFromScreen(Area.X "|" Area.Y "|" Area.W "|" Area.H)
-    if !pBitmap {
-        ToolTip(UIText("capture_failed"))
-        SetTimer(() => ToolTip(), -3000)
-        return
-    }
+        pBitmap := Gdip_BitmapFromScreen(Area.X "|" Area.Y "|" Area.W "|" Area.H)
+        if !pBitmap {
+            ToolTip(UIText("capture_failed"))
+            SetTimer(() => ToolTip(), -3000)
+            return
+        }
 
-    hwnd := CreateClipWin(pBitmap, Area.X, Area.Y)
+        hwnd := CreateClipWin(pBitmap, Area.X, Area.Y)
 
-    if clipToClipboard {
-        WinActivate("ahk_id " hwnd)
-        SCW_Win2Clipboard()
+        if clipToClipboard {
+            WinActivate("ahk_id " hwnd)
+            SCW_Win2Clipboard()
+        }
+    } finally {
+        CAPTURE_CANCELLED := false
+        CAPTURE_IN_PROGRESS := false
     }
 }
 
@@ -718,6 +757,502 @@ NormalizeLangCodeList(csvText, defaultCsv := "ko,en,pl") {
     return normalized
 }
 
+OpenClipboardWithRetry(retries := 6, delayMs := 20) {
+    loop retries {
+        if DllCall("OpenClipboard", "Ptr", A_ScriptHwnd, "Int")
+            return true
+        if (A_Index < retries)
+            Sleep(delayMs)
+    }
+    return false
+}
+
+IsUnsupportedRestoreClipboardFormat(fmt) {
+    return (fmt >= 0x80 && fmt <= 0x8E) || (fmt >= 0x200 && fmt <= 0x3FF)
+}
+
+DisposeClipboardBackup(clipBackup) {
+    if (!IsObject(clipBackup) || !clipBackup.HasProp("entries") || !IsObject(clipBackup.entries))
+        return
+    for _, entry in clipBackup.entries {
+        if (!IsObject(entry) || !entry.HasProp("kind"))
+            continue
+        if (entry.kind == "hbitmap" && entry.HasProp("handle") && entry.handle) {
+            try DllCall("Gdi32\DeleteObject", "Ptr", entry.handle)
+            entry.handle := 0
+        } else if (entry.kind == "hemf" && entry.HasProp("handle") && entry.handle) {
+            try DllCall("Gdi32\DeleteEnhMetaFile", "Ptr", entry.handle)
+            entry.handle := 0
+        } else if (entry.kind == "hmfp" && entry.HasProp("handle") && entry.handle) {
+            try DllCall("Gdi32\DeleteMetaFile", "Ptr", entry.handle)
+            entry.handle := 0
+        }
+    }
+}
+
+CaptureClipboardEntriesLocked(&outEntries, maxTotalBytes := 134217728) {
+    outEntries := []
+    totalBytes := 0
+    fmt := 0
+    try {
+        loop {
+            DllCall("Kernel32\SetLastError", "UInt", 0)
+            fmt := DllCall("User32\EnumClipboardFormats", "UInt", fmt, "UInt")
+            if !fmt {
+                if (A_LastError != 0) {
+                    DisposeClipboardBackup({ ok: true, entries: outEntries })
+                    return { ok: false, reason: "enum_failed" }
+                }
+                break
+            }
+            if IsUnsupportedRestoreClipboardFormat(fmt) {
+                DisposeClipboardBackup({ ok: true, entries: outEntries })
+                return { ok: false, reason: "incomplete_backup" }
+            }
+            hData := DllCall("User32\GetClipboardData", "UInt", fmt, "Ptr")
+            if !hData {
+                DisposeClipboardBackup({ ok: true, entries: outEntries })
+                return { ok: false, reason: "incomplete_backup" }
+            }
+
+            if (fmt == 2) {
+                hBmpCopy := DllCall("User32\CopyImage", "Ptr", hData, "UInt", 0, "Int", 0, "Int", 0, "UInt", 0x2000, "Ptr")
+                if !hBmpCopy
+                    hBmpCopy := DllCall("User32\CopyImage", "Ptr", hData, "UInt", 0, "Int", 0, "Int", 0, "UInt", 0, "Ptr")
+                if !hBmpCopy {
+                    DisposeClipboardBackup({ ok: true, entries: outEntries })
+                    return { ok: false, reason: "incomplete_backup" }
+                }
+                outEntries.Push({ fmt: 2, kind: "hbitmap", handle: hBmpCopy })
+                continue
+            }
+            if (fmt == 14) {
+                hEmfCopy := DllCall("Gdi32\CopyEnhMetaFileW", "Ptr", hData, "Ptr", 0, "Ptr")
+                if !hEmfCopy {
+                    DisposeClipboardBackup({ ok: true, entries: outEntries })
+                    return { ok: false, reason: "incomplete_backup" }
+                }
+                outEntries.Push({ fmt: 14, kind: "hemf", handle: hEmfCopy })
+                continue
+            }
+            if (fmt == 3) {
+                mfpMinSize := (A_PtrSize == 8) ? 24 : 16
+                mfpSz := DllCall("Kernel32\GlobalSize", "Ptr", hData, "UPtr")
+                if (mfpSz < mfpMinSize) {
+                    DisposeClipboardBackup({ ok: true, entries: outEntries })
+                    return { ok: false, reason: "incomplete_backup" }
+                }
+                pMfp := DllCall("Kernel32\GlobalLock", "Ptr", hData, "Ptr")
+                if !pMfp {
+                    DisposeClipboardBackup({ ok: true, entries: outEntries })
+                    return { ok: false, reason: "incomplete_backup" }
+                }
+                mm := 0, xExt := 0, yExt := 0, hMF := 0
+                try {
+                    mm := NumGet(pMfp, 0, "Int")
+                    xExt := NumGet(pMfp, 4, "Int")
+                    yExt := NumGet(pMfp, 8, "Int")
+                    hMF := NumGet(pMfp, A_PtrSize == 8 ? 16 : 12, "Ptr")
+                } finally {
+                    DllCall("Kernel32\GlobalUnlock", "Ptr", hData)
+                }
+                if !hMF {
+                    DisposeClipboardBackup({ ok: true, entries: outEntries })
+                    return { ok: false, reason: "incomplete_backup" }
+                }
+                hMfCopy := DllCall("Gdi32\CopyMetaFileW", "Ptr", hMF, "Ptr", 0, "Ptr")
+                if !hMfCopy {
+                    DisposeClipboardBackup({ ok: true, entries: outEntries })
+                    return { ok: false, reason: "incomplete_backup" }
+                }
+                outEntries.Push({ fmt: 3, kind: "hmfp", mm: mm, xExt: xExt, yExt: yExt, handle: hMfCopy })
+                continue
+            }
+            if (fmt == 9) {
+                cnt := DllCall("Gdi32\GetPaletteEntries", "Ptr", hData, "UInt", 0, "UInt", 0, "Ptr", 0, "UInt")
+                if (!cnt || cnt > 65535) {
+                    DisposeClipboardBackup({ ok: true, entries: outEntries })
+                    return { ok: false, reason: "incomplete_backup" }
+                }
+                logPal := Buffer(4 + cnt * 4, 0)
+                NumPut("UShort", 0x0300, logPal, 0)
+                NumPut("UShort", cnt, logPal, 2)
+                got := DllCall("Gdi32\GetPaletteEntries", "Ptr", hData, "UInt", 0, "UInt", cnt, "Ptr", logPal.Ptr + 4, "UInt")
+                if (got != cnt) {
+                    DisposeClipboardBackup({ ok: true, entries: outEntries })
+                    return { ok: false, reason: "incomplete_backup" }
+                }
+                outEntries.Push({ fmt: 9, kind: "hpalette", data: logPal })
+                continue
+            }
+
+            sz := DllCall("Kernel32\GlobalSize", "Ptr", hData, "UPtr")
+            if (!sz || (totalBytes + sz > maxTotalBytes)) {
+                DisposeClipboardBackup({ ok: true, entries: outEntries })
+                return { ok: false, reason: "incomplete_backup" }
+            }
+            pData := DllCall("Kernel32\GlobalLock", "Ptr", hData, "Ptr")
+            if !pData {
+                DisposeClipboardBackup({ ok: true, entries: outEntries })
+                return { ok: false, reason: "incomplete_backup" }
+            }
+            copyBuf := ""
+            try {
+                copyBuf := Buffer(sz)
+                DllCall("Kernel32\RtlMoveMemory", "Ptr", copyBuf.Ptr, "Ptr", pData, "UPtr", sz)
+            } finally {
+                DllCall("Kernel32\GlobalUnlock", "Ptr", hData)
+            }
+            outEntries.Push({ fmt: fmt, kind: "hglobal", data: copyBuf })
+            totalBytes += sz
+        }
+    } catch as capErr {
+        DisposeClipboardBackup({ ok: true, entries: outEntries })
+        throw capErr
+    }
+    return { ok: true, reason: "ok" }
+}
+
+WaitForClipboardTextChange(sequenceBefore, timeoutSeconds) {
+    deadline := DllCall("GetTickCount64", "Int64") + Round(timeoutSeconds * 1000)
+    loop {
+        if (DllCall("GetClipboardSequenceNumber", "UInt") != sequenceBefore
+            && (DllCall("IsClipboardFormatAvailable", "UInt", 13)
+                || DllCall("IsClipboardFormatAvailable", "UInt", 1)
+                || DllCall("IsClipboardFormatAvailable", "UInt", 7)))
+            return true
+        if (DllCall("GetTickCount64", "Int64") >= deadline)
+            return false
+        Sleep(15)
+    }
+}
+
+BackupAndClearClipboardLocked(sourceHwnd, &clipSaved, &seqAfterClear, requireActive := true, expectedSeq := -1) {
+    clipSaved := { ok: false, data: "" }
+    seqAfterClear := 0
+    if (requireActive && WinExist("A") != sourceHwnd)
+        return { ok: false, reason: "focus_lost" }
+
+    prevCritical := Critical("On")
+    clipOpened := false
+    try {
+        if !OpenClipboardWithRetry()
+            return { ok: false, reason: "lock_failed" }
+        clipOpened := true
+        if (requireActive && WinExist("A") != sourceHwnd)
+            return { ok: false, reason: "focus_lost" }
+        if (expectedSeq >= 0 && DllCall("GetClipboardSequenceNumber", "UInt") != expectedSeq)
+            return { ok: false, reason: "changed" }
+
+        entries := []
+        capRes := CaptureClipboardEntriesLocked(&entries)
+        if !capRes.ok
+            return capRes
+
+        if (requireActive && WinExist("A") != sourceHwnd) {
+            DisposeClipboardBackup({ ok: true, entries: entries })
+            return { ok: false, reason: "focus_lost" }
+        }
+        if !DllCall("EmptyClipboard", "Int") {
+            DisposeClipboardBackup({ ok: true, entries: entries })
+            return { ok: false, reason: "empty_failed" }
+        }
+        seqAfterClear := DllCall("GetClipboardSequenceNumber", "UInt")
+        clipSaved := { ok: true, entries: entries, data: "" }
+        return { ok: true, reason: "ok" }
+    } finally {
+        if clipOpened
+            try DllCall("CloseClipboard")
+        Critical(prevCritical)
+    }
+}
+
+ValidateLockedClipboardSource(sourceHwnd, sourcePid, seqAfterClear, checkActive := true) {
+    seqNow := DllCall("GetClipboardSequenceNumber", "UInt")
+    if (seqNow == seqAfterClear)
+        return { ok: false, foreign: false, reason: "unchanged", seq: seqAfterClear }
+    ownerHwnd := DllCall("GetClipboardOwner", "Ptr")
+    if !IsClipboardOwnerCompatible(ownerHwnd, sourceHwnd, sourcePid)
+        return { ok: false, foreign: true, reason: "foreign_owner", seq: seqNow }
+    if (checkActive && WinExist("A") != sourceHwnd)
+        return { ok: false, foreign: false, reason: "focus_lost", seq: seqNow }
+    return { ok: true, foreign: false, reason: "ok", seq: seqNow }
+}
+
+ReadClipboardTextLocked(sourceHwnd, sourcePid, seqAfterClear, requireActive := true) {
+    prevCritical := Critical("On")
+    clipOpened := false
+    try {
+        if !OpenClipboardWithRetry()
+            return { ok: false, foreign: false, lockFailed: true, reason: "lock_failed", text: "", seq: seqAfterClear }
+        clipOpened := true
+
+        srcCheck := ValidateLockedClipboardSource(sourceHwnd, sourcePid, seqAfterClear, requireActive)
+        if !srcCheck.ok
+            return { ok: false, foreign: srcCheck.foreign, lockFailed: false, reason: srcCheck.reason, text: "", seq: srcCheck.seq }
+
+        rawText := ""
+        gotText := false
+        hData := DllCall("GetClipboardData", "UInt", 13, "Ptr") ; CF_UNICODETEXT
+        if (hData && DllCall("GlobalSize", "Ptr", hData, "UPtr") > 0) {
+            pData := DllCall("GlobalLock", "Ptr", hData, "Ptr")
+            if pData {
+                try {
+                    rawText := StrGet(pData, "UTF-16")
+                    gotText := true
+                } finally {
+                    DllCall("GlobalUnlock", "Ptr", hData)
+                }
+            }
+        } else {
+            hAnsi := DllCall("GetClipboardData", "UInt", 1, "Ptr") ; CF_TEXT fallback
+            if (hAnsi && DllCall("GlobalSize", "Ptr", hAnsi, "UPtr") > 0) {
+                pAnsi := DllCall("GlobalLock", "Ptr", hAnsi, "Ptr")
+                if pAnsi {
+                    try {
+                        rawText := StrGet(pAnsi, "CP0")
+                        gotText := true
+                    } finally {
+                        DllCall("GlobalUnlock", "Ptr", hAnsi)
+                    }
+                }
+            }
+        }
+
+        ; Capture sequence AFTER GetClipboardData so delayed-rendering increments are absorbed.
+        finalSeq := DllCall("GetClipboardSequenceNumber", "UInt")
+        if !gotText
+            return { ok: false, foreign: false, lockFailed: false, reason: "no_text", text: "", seq: finalSeq }
+        return { ok: true, foreign: false, lockFailed: false, reason: "ok", text: Trim(rawText, "`r`n `t"), seq: finalSeq }
+    } finally {
+        if clipOpened
+            try DllCall("CloseClipboard")
+        Critical(prevCritical)
+    }
+}
+
+ReadClipboardHtmlPackageSizeLocked(sourceHwnd, sourcePid, seqAfterClear) {
+    prevCritical := Critical("On")
+    clipOpened := false
+    try {
+        if !OpenClipboardWithRetry()
+            return { ok: false, foreign: false, lockFailed: true, reason: "lock_failed", size: 0, seq: seqAfterClear }
+        clipOpened := true
+
+        srcCheck := ValidateLockedClipboardSource(sourceHwnd, sourcePid, seqAfterClear, true)
+        if !srcCheck.ok
+            return { ok: false, foreign: srcCheck.foreign, lockFailed: false, reason: srcCheck.reason, size: 0, seq: srcCheck.seq }
+
+        htmlFormat := DllCall("RegisterClipboardFormatW", "WStr", "HTML Format", "UInt")
+        if (!htmlFormat || !DllCall("IsClipboardFormatAvailable", "UInt", htmlFormat, "Int"))
+            return { ok: false, foreign: false, lockFailed: false, reason: "no_html", size: 0, seq: srcCheck.seq }
+
+        totalBytes := 0
+        fmt := 0
+        loop {
+            DllCall("Kernel32\SetLastError", "UInt", 0)
+            fmt := DllCall("User32\EnumClipboardFormats", "UInt", fmt, "UInt")
+            if !fmt {
+                if (A_LastError != 0)
+                    return { ok: false, foreign: false, lockFailed: false, reason: "enum_failed", size: 0, seq: srcCheck.seq }
+                break
+            }
+            if (fmt == 2 || fmt == 3 || fmt == 9 || fmt == 14 || IsUnsupportedRestoreClipboardFormat(fmt))
+                continue
+            hData := DllCall("GetClipboardData", "UInt", fmt, "Ptr")
+            if hData
+                totalBytes += 8 + DllCall("GlobalSize", "Ptr", hData, "UPtr")
+        }
+        if (totalBytes > 0)
+            totalBytes += 4
+
+        finalSeq := DllCall("GetClipboardSequenceNumber", "UInt")
+        if (totalBytes <= 0)
+            return { ok: false, foreign: false, lockFailed: false, reason: "empty", size: 0, seq: finalSeq }
+        return { ok: true, foreign: false, lockFailed: false, reason: "ok", size: totalBytes, seq: finalSeq }
+    } finally {
+        if clipOpened
+            try DllCall("CloseClipboard")
+        Critical(prevCritical)
+    }
+}
+
+PlaceClipboardRawBytesLocked(fmt, srcPtr, sz) {
+    if (IsUnsupportedRestoreClipboardFormat(fmt) || sz <= 0 || !srcPtr)
+        return false
+    hMem := DllCall("GlobalAlloc", "UInt", 0x0042, "UPtr", sz, "Ptr")
+    if !hMem
+        return false
+    pMem := DllCall("GlobalLock", "Ptr", hMem, "Ptr")
+    if pMem {
+        DllCall("RtlMoveMemory", "Ptr", pMem, "Ptr", srcPtr, "UPtr", sz)
+        DllCall("GlobalUnlock", "Ptr", hMem)
+        if DllCall("SetClipboardData", "UInt", fmt, "Ptr", hMem, "Ptr")
+            return true
+    }
+    try DllCall("GlobalFree", "Ptr", hMem)
+    return false
+}
+
+PlaceClipboardEntryLocked(entry) {
+    if (!IsObject(entry) || !entry.HasProp("fmt") || IsUnsupportedRestoreClipboardFormat(entry.fmt))
+        return false
+    kind := entry.HasProp("kind") ? entry.kind : "hglobal"
+    if (kind == "hglobal")
+        return (entry.HasProp("data") && IsObject(entry.data))
+            ? PlaceClipboardRawBytesLocked(entry.fmt, entry.data.Ptr, entry.data.Size)
+            : false
+    if (kind == "hbitmap") {
+        if (!entry.HasProp("handle") || !entry.handle)
+            return false
+        ; Always place a device-dependent bitmap. A DIB section's pixels live in this process,
+        ; so other apps could no longer paste it after ClipOCR-Pro exits.
+        hFresh := DllCall("User32\CopyImage", "Ptr", entry.handle, "UInt", 0, "Int", 0, "Int", 0, "UInt", 0, "Ptr")
+        if !hFresh
+            return false
+        if DllCall("SetClipboardData", "UInt", 2, "Ptr", hFresh, "Ptr")
+            return true
+        try DllCall("Gdi32\DeleteObject", "Ptr", hFresh)
+        return false
+    }
+    if (kind == "hemf") {
+        if (!entry.HasProp("handle") || !entry.handle)
+            return false
+        hFresh := DllCall("Gdi32\CopyEnhMetaFileW", "Ptr", entry.handle, "Ptr", 0, "Ptr")
+        if !hFresh
+            return false
+        if DllCall("SetClipboardData", "UInt", 14, "Ptr", hFresh, "Ptr")
+            return true
+        try DllCall("Gdi32\DeleteEnhMetaFile", "Ptr", hFresh)
+        return false
+    }
+    if (kind == "hmfp") {
+        if (!entry.HasProp("handle") || !entry.handle)
+            return false
+        hMfFresh := DllCall("Gdi32\CopyMetaFileW", "Ptr", entry.handle, "Ptr", 0, "Ptr")
+        if !hMfFresh
+            return false
+        mfpSize := (A_PtrSize == 8) ? 24 : 16
+        hMfpMem := DllCall("GlobalAlloc", "UInt", 0x0042, "UPtr", mfpSize, "Ptr")
+        if !hMfpMem {
+            try DllCall("Gdi32\DeleteMetaFile", "Ptr", hMfFresh)
+            return false
+        }
+        pMfpMem := DllCall("GlobalLock", "Ptr", hMfpMem, "Ptr")
+        if !pMfpMem {
+            try DllCall("GlobalFree", "Ptr", hMfpMem)
+            try DllCall("Gdi32\DeleteMetaFile", "Ptr", hMfFresh)
+            return false
+        }
+        NumPut("Int", entry.mm, pMfpMem, 0)
+        NumPut("Int", entry.xExt, pMfpMem, 4)
+        NumPut("Int", entry.yExt, pMfpMem, 8)
+        NumPut("Ptr", hMfFresh, pMfpMem, A_PtrSize == 8 ? 16 : 12)
+        DllCall("GlobalUnlock", "Ptr", hMfpMem)
+        if DllCall("SetClipboardData", "UInt", 3, "Ptr", hMfpMem, "Ptr")
+            return true
+        try DllCall("GlobalFree", "Ptr", hMfpMem)
+        try DllCall("Gdi32\DeleteMetaFile", "Ptr", hMfFresh)
+        return false
+    }
+    if (kind == "hpalette") {
+        if (!entry.HasProp("data") || !IsObject(entry.data) || entry.data.Size < 8)
+            return false
+        hPal := DllCall("Gdi32\CreatePalette", "Ptr", entry.data.Ptr, "Ptr")
+        if !hPal
+            return false
+        if DllCall("SetClipboardData", "UInt", 9, "Ptr", hPal, "Ptr")
+            return true
+        try DllCall("Gdi32\DeleteObject", "Ptr", hPal)
+        return false
+    }
+    return false
+}
+
+CloseClipboardAndCaptureOwnedSeq(&clipOpened) {
+    if clipOpened {
+        clipOpened := false
+        try DllCall("CloseClipboard")
+    }
+    reopened := OpenClipboardWithRetry(6, 15)
+    if !reopened
+        return 0
+    try {
+        if (DllCall("User32\GetClipboardOwner", "Ptr") != A_ScriptHwnd)
+            return 0
+        return DllCall("GetClipboardSequenceNumber", "UInt")
+    } finally {
+        try DllCall("CloseClipboard")
+    }
+}
+
+RestoreClipboardIfUnchanged(clipBackup, expectedSeq, &outSeq := 0) {
+    outSeq := 0
+    if (!IsObject(clipBackup) || !clipBackup.ok)
+        return "failed"
+
+    prevCritical := Critical("On")
+    clipOpened := false
+    try {
+        if !OpenClipboardWithRetry()
+            return "failed"
+        clipOpened := true
+        seqNow := DllCall("GetClipboardSequenceNumber", "UInt")
+        if (seqNow != expectedSeq)
+            return "changed"
+        if !DllCall("EmptyClipboard", "Int")
+            return "failed"
+
+        restoredCount := 0
+        skippedOrFailed := 0
+        if (clipBackup.HasProp("entries") && IsObject(clipBackup.entries)) {
+            for _, entry in clipBackup.entries {
+                if PlaceClipboardEntryLocked(entry)
+                    restoredCount += 1
+                else
+                    skippedOrFailed += 1
+            }
+        } else {
+            buf := clipBackup.HasProp("data") ? clipBackup.data : 0
+            if (IsObject(buf) && buf.Size >= 4) {
+                off := 0
+                while (off + 4 <= buf.Size) {
+                    fmt := NumGet(buf, off, "UInt")
+                    off += 4
+                    if (fmt == 0)
+                        break
+                    if (off + 4 > buf.Size)
+                        break
+                    sz := NumGet(buf, off, "UInt")
+                    off += 4
+                    if (off + sz > buf.Size)
+                        break
+                    if PlaceClipboardRawBytesLocked(fmt, buf.Ptr + off, sz)
+                        restoredCount += 1
+                    else
+                        skippedOrFailed += 1
+                    off += sz
+                }
+            }
+        }
+        if (skippedOrFailed > 0) {
+            if (restoredCount > 0) {
+                outSeq := CloseClipboardAndCaptureOwnedSeq(&clipOpened)
+                return "partial"
+            }
+            return "failed"
+        }
+        outSeq := CloseClipboardAndCaptureOwnedSeq(&clipOpened)
+        return "restored"
+    } catch {
+        return "failed"
+    } finally {
+        if clipOpened
+            try DllCall("CloseClipboard")
+        Critical(prevCritical)
+    }
+}
+
 SafeClipboardBackup() {
     try {
         return { ok: true, data: ClipboardAll() }
@@ -739,10 +1274,14 @@ SafeClipboardRestore(clipBackup) {
 }
 
 EstimateOutlookWebMailSize() {
-    global MAIL_SIZE_CHECK_RUNNING, MAIL_COPY_TIMEOUT_SECONDS
+    global MAIL_SIZE_CHECK_RUNNING, CLIPBOARD_OP_IN_PROGRESS, SELECTED_TRANSLATE_STATE, MAIL_COPY_TIMEOUT_SECONDS
 
     if MAIL_SIZE_CHECK_RUNNING {
         ShowTimedTooltip("A mail size estimate is already running.")
+        return
+    }
+    if (CLIPBOARD_OP_IN_PROGRESS || SELECTED_TRANSLATE_STATE.copyInProgress) {
+        ShowTimedTooltip("Another clipboard operation is already running.")
         return
     }
 
@@ -752,47 +1291,73 @@ EstimateOutlookWebMailSize() {
         return
     }
 
+    sourcePid := 0
+    try sourcePid := WinGetPID("ahk_id " sourceHwnd)
+    if !sourcePid {
+        ShowTimedTooltip("Could not identify the active Outlook window process.")
+        return
+    }
+
     MAIL_SIZE_CHECK_RUNNING := true
+    CLIPBOARD_OP_IN_PROGRESS := true
     Critical("On")
     clipBackup := { ok: false, data: "" }
-    mailClip := ""
     restoreRequired := false
-    restoreOk := true
+    skipRestore := false
+    expectedRestoreSeq := 0
+    restoreStatus := "skipped"
     copiedBody := false
     message := ""
 
     try {
-        clipBackup := SafeClipboardBackup()
-        if !clipBackup.ok
+        clearRes := BackupAndClearClipboardLocked(sourceHwnd, &clipBackup, &expectedRestoreSeq)
+        if !clearRes.ok {
+            if (clearRes.reason == "focus_lost")
+                throw Error("The Outlook window changed before copying.")
+            if (clearRes.reason == "incomplete_backup")
+                throw Error("Existing clipboard formats could not be safely backed up.")
             throw Error("Could not back up the clipboard.")
+        }
         restoreRequired := true
 
-        if !WinActive("ahk_id " sourceHwnd)
-            throw Error("The Outlook window is no longer active.")
+        if (WinExist("A") != sourceHwnd)
+            throw Error("The Outlook window changed before selecting the message body.")
 
-        A_Clipboard := ""
-        sequenceBeforeCopy := DllCall("GetClipboardSequenceNumber", "UInt")
         Send("^a")
         Sleep(80)
 
         if !WinActive("ahk_id " sourceHwnd)
             throw Error("The Outlook window changed before the message body was copied.")
 
+        sequenceBeforeCopy := expectedRestoreSeq
+        if (DllCall("GetClipboardSequenceNumber", "UInt") != sequenceBeforeCopy) {
+            skipRestore := true
+            throw Error("Clipboard changed before copying the message body.")
+        }
         Send("^c")
-        if !WaitForClipboardChange(sequenceBeforeCopy, MAIL_COPY_TIMEOUT_SECONDS)
-            throw Error("Could not copy the message body within 3 seconds.")
+        copiedChange := WaitForClipboardChange(sequenceBeforeCopy, MAIL_COPY_TIMEOUT_SECONDS)
+        if copiedChange
+            Sleep(150)
 
-        Sleep(150)
-        if !WinActive("ahk_id " sourceHwnd)
-            throw Error("The Outlook window changed while reading the message body.")
-        if !ClipboardHasHtmlFormat()
-            throw Error("Click inside the message body and try again.")
+        mailRead := ReadClipboardHtmlPackageSizeLocked(sourceHwnd, sourcePid, sequenceBeforeCopy)
+        if (!mailRead.lockFailed && !mailRead.foreign)
+            expectedRestoreSeq := mailRead.seq
 
-        mailClip := ClipboardAll()
-        if (mailClip.Size <= 0)
+        if mailRead.foreign {
+            skipRestore := true
+            throw Error("Clipboard changed by another application.")
+        }
+        if !mailRead.ok {
+            if (mailRead.reason == "focus_lost")
+                throw Error("The Outlook window changed while reading the message body.")
+            if (mailRead.reason == "no_html")
+                throw Error("Click inside the message body and try again.")
+            if !copiedChange
+                throw Error("Could not copy the message body within 3 seconds.")
             throw Error("The copied message body is empty.")
+        }
 
-        estimatedBytes := CalculateOutlookWebMailBytes(mailClip.Size)
+        estimatedBytes := CalculateOutlookWebMailBytes(mailRead.size)
         estimatedMb := estimatedBytes / 1048576
         message := "Outlook web mail estimate: ~" Format("{:.2f}", estimatedMb) " MB"
         message .= "`r`nBody + subject/header allowance, attachments excluded"
@@ -801,21 +1366,24 @@ EstimateOutlookWebMailSize() {
     } catch as e {
         message := "Mail size estimate failed: " ShortErrorMessage(e.Message)
     } finally {
-        mailClip := ""
-        if restoreRequired
-            restoreOk := SafeClipboardRestore(clipBackup)
+        if (restoreRequired && !skipRestore)
+            restoreStatus := RestoreClipboardIfUnchanged(clipBackup, expectedRestoreSeq)
+        DisposeClipboardBackup(clipBackup)
         clipBackup := { ok: false, data: "" }
 
         if (copiedBody && WinActive("ahk_id " sourceHwnd))
             Send("{Right}")
 
         MAIL_SIZE_CHECK_RUNNING := false
+        CLIPBOARD_OP_IN_PROGRESS := false
         Critical("Off")
     }
 
-    if !restoreOk
-        message .= "`r`nWarning: The original clipboard could not be restored."
-    ShowTimedTooltip(message, restoreOk ? 5000 : 7000)
+    if (restoreRequired && !skipRestore && (restoreStatus == "failed" || restoreStatus == "changed" || restoreStatus == "partial"))
+        message .= (restoreStatus == "partial")
+            ? "`r`nWarning: Some special clipboard formats could not be restored."
+            : "`r`nWarning: The original clipboard could not be restored."
+    ShowTimedTooltip(message, (restoreStatus == "restored" || restoreStatus == "skipped") ? 5000 : 7000)
 }
 
 IsOutlookWebMailContext(hwnd) {
@@ -1072,12 +1640,33 @@ UIText(key, replacements := 0) {
 BuildUIStringTable() {
     t := Map()
     t["startup_ready"] := Map(
-        "ko", "📸 {app} 준비 완료!`r`nWin+드래그: 캡처`r`n{hotkey}: 선택 텍스트 번역",
-        "en", "📸 {app} Ready!`r`nWin+Drag: Capture`r`n{hotkey}: Translate selected text",
-        "pl", "📸 {app} gotowe!`r`nWin+przeciągnij: przechwyć`r`n{hotkey}: przetłumacz zaznaczony tekst",
-        "de", "📸 {app} bereit!`r`nWin+Ziehen: Aufnahme`r`n{hotkey}: markierten Text übersetzen",
-        "fr", "📸 {app} prêt !`r`nWin+glisser : capturer`r`n{hotkey} : traduire le texte sélectionné",
-        "es", "📸 {app} listo!`r`nWin+arrastrar: capturar`r`n{hotkey}: traducir texto seleccionado")
+        "ko", "📸 {app} 준비 완료!`r`nWin+왼쪽 드래그: 캡처`r`n{hotkey}: 선택 텍스트 번역",
+        "en", "📸 {app} Ready!`r`nWin+Left-Drag: Capture`r`n{hotkey}: Translate selected text",
+        "pl", "📸 {app} gotowe!`r`nWin+lewe przeciągnięcie: przechwyć`r`n{hotkey}: przetłumacz zaznaczony tekst",
+        "de", "📸 {app} bereit!`r`nWin+Linksziehen: Aufnahme`r`n{hotkey}: markierten Text übersetzen",
+        "fr", "📸 {app} prêt !`r`nWin+clic gauche glissé : capturer`r`n{hotkey} : traduire le texte sélectionné",
+        "es", "📸 {app} listo!`r`nWin+arrastrar izq.: capturar`r`n{hotkey}: traducir texto seleccionado")
+    t["capture_drag_prompt"] := Map(
+        "ko", "🖱️ 마우스 왼쪽 버튼으로 캡처할 영역을 드래그하세요 (Esc 취소)",
+        "en", "🖱️ Drag with the left mouse button to capture (Esc to cancel)",
+        "pl", "🖱️ Przeciągnij lewym przyciskiem myszy, aby przechwycić (Esc anuluje)",
+        "de", "🖱️ Mit linker Maustaste Bereich zum Aufnehmen ziehen (Esc: Abbruch)",
+        "fr", "🖱️ Glissez avec le bouton gauche pour capturer (Échap annuler)",
+        "es", "🖱️ Arrastra con el botón izquierdo para capturar (Esc cancela)")
+    t["capture_drag_hint"] := Map(
+        "ko", "📸 Win + 왼쪽 버튼을 누른 채 영역을 드래그하세요.",
+        "en", "📸 Hold Win + Left button and drag an area to capture.",
+        "pl", "📸 Przytrzymaj Win + lewy przycisk i przeciągnij obszar.",
+        "de", "📸 Win + linke Taste gedrückt halten und Bereich ziehen.",
+        "fr", "📸 Maintenez Win + bouton gauche et faites glisser une zone.",
+        "es", "📸 Mantén Win + botón izquierdo y arrastra un área.")
+    t["capture_timeout"] := Map(
+        "ko", "⏱️ 캡처 대기 시간이 초과되어 취소되었습니다.",
+        "en", "⏱️ Capture cancelled after waiting too long.",
+        "pl", "⏱️ Przekroczono czas oczekiwania na przechwycenie.",
+        "de", "⏱️ Aufnahme wegen Zeitüberschreitung abgebrochen.",
+        "fr", "⏱️ Capture annulée après expiration du délai.",
+        "es", "⏱️ Captura cancelada por tiempo de espera agotado.")
     t["capture_failed"] := Map(
         "ko", "⚠️ 화면 캡처에 실패했습니다.",
         "en", "⚠️ Screen capture failed.",
@@ -1137,47 +1726,6 @@ BuildUIStringTable() {
         "fr", "❌ Échec de la traduction : {error}",
         "es", "❌ Error de traducción: {error}")
     return t
-}
-
-/**
- * 선택한 화면 영역을 Google 이미지 번역 페이지로 보냅니다.
- * Sends a selected screen area to Google Translate Image.
- * @returns {None}
- */
-ScreenClip2GoogleImage() {
-    EnsurePerMonitorDpiAwareness()
-    if !EnsureTranslationConsent()
-        return
-    Area := SelectArea()
-    if (Area.W < 10 || Area.H < 10)
-        return
-    pBitmap := Gdip_BitmapFromScreen(Area.X "|" Area.Y "|" Area.W "|" Area.H)
-    if !pBitmap {
-        ToolTip(UIText("capture_failed"))
-        SetTimer(() => ToolTip(), -3000)
-        return
-    }
-
-    clipBackup := SafeClipboardBackup()
-    if !clipBackup.ok {
-        Gdip_DisposeImage(pBitmap)
-        ToolTip("⚠️ 클립보드를 백업하지 못했습니다.`r`n⚠️ Could not back up clipboard.")
-        SetTimer(() => ToolTip(), -3000)
-        return
-    }
-
-    try {
-        Gdip_SetBitmapToClipboard(pBitmap)
-        Run("https://translate.google.com/?sl=auto&tl=ko&op=images")
-        ToolTip("🌐 구글 번역(이미지) 열기 중...`r`n🌐 Opening Google Image Translation...")
-        AutoPasteToGoogleTranslate(clipBackup)
-    } catch as e {
-        SafeClipboardRestore(clipBackup)
-        ToolTip("⚠️ 이미지 번역 실행 실패: " ShortErrorMessage(e.Message) "`r`n⚠️ Image translation failed.")
-        SetTimer(() => ToolTip(), -3500)
-    } finally {
-        Gdip_DisposeImage(pBitmap)
-    }
 }
 
 /**
@@ -1377,65 +1925,397 @@ EnsureTranslationConsent() {
     return true
 }
 
-TranslateSelectedText(fromTray := false) {
-    global TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_MAX_CHARS
-    sourceHwnd := GetCopySourceHwnd(fromTray)
-    if !EnsureTranslationConsent()
-        return
-    clipSaved := SafeClipboardBackup()
-    if !clipSaved.ok {
-        ToolTip("⚠️ 클립보드를 백업하지 못했습니다.`r`n⚠️ Could not back up clipboard.")
-        SetTimer(() => ToolTip(), -3000)
-        return
-    }
-
+GetProcessParentMap() {
+    parentMap := Map()
+    hSnap := DllCall("CreateToolhelp32Snapshot", "UInt", 0x00000002, "UInt", 0, "Ptr")
+    if (!hSnap || hSnap == -1)
+        return parentMap
     try {
-        if sourceHwnd {
-            WinActivate("ahk_id " sourceHwnd)
-            WinWaitActive("ahk_id " sourceHwnd, , 0.6)
-            Sleep(80)
+        structSize := (A_PtrSize == 8) ? 568 : 556
+        ppidOffset := (A_PtrSize == 8) ? 32 : 24
+        pe := Buffer(structSize, 0)
+        NumPut("UInt", structSize, pe, 0)
+        if DllCall("Process32FirstW", "Ptr", hSnap, "Ptr", pe.Ptr, "Int") {
+            loop {
+                pid := NumGet(pe, 8, "UInt")
+                ppid := NumGet(pe, ppidOffset, "UInt")
+                if pid
+                    parentMap[pid] := ppid
+                if !DllCall("Process32NextW", "Ptr", hSnap, "Ptr", pe.Ptr, "Int")
+                    break
+            }
         }
-
-        A_Clipboard := ""
-        Send("^c")
-
-        if !ClipWait(0.7) {
-            Sleep(80)
-            SendInput("^c")
-        }
-
-        if !ClipWait(0.8) {
-            ToolTip("⚠️ 선택 텍스트를 복사하지 못했습니다.`r`n텍스트를 선택한 앱이 활성화되어 있는지 확인하세요.")
-            SetTimer(() => ToolTip(), -2500)
-            return
-        }
-
-        sourceText := Trim(A_Clipboard, "`r`n `t")
-        if (sourceText == "") {
-            ToolTip("⚠️ 선택된 텍스트가 없습니다.`r`n⚠️ No selected text.")
-            SetTimer(() => ToolTip(), -2500)
-            return
-        }
-
-        if (StrLen(sourceText) > TEXT_TRANSLATE_MAX_CHARS) {
-            ToolTip("⚠️ 선택 텍스트가 너무 깁니다. " TEXT_TRANSLATE_MAX_CHARS "자 이하만 번역합니다.`r`n⚠️ Selected text is too long.")
-            SetTimer(() => ToolTip(), -3500)
-            return
-        }
-
-        ToolTip(UIText("translating"))
-        translatedText := TranslateTextViaGoogle(sourceText, TEXT_TRANSLATE_LANG)
-        ToolTip()
-        ShowTextTranslationPopup(sourceText, translatedText)
-    } catch as e {
-        ToolTip(UIText("translate_failed", Map("error", ShortErrorMessage(e.Message))))
-        SetTimer(() => ToolTip(), -3500)
+        return parentMap
     } finally {
-        SafeClipboardRestore(clipSaved)
+        DllCall("CloseHandle", "Ptr", hSnap)
     }
 }
 
-TranslateTextViaGoogle(text, targetLang) {
+GetProcessImagePath(pid) {
+    if !pid
+        return ""
+    hProc := DllCall("Kernel32\OpenProcess", "UInt", 0x1000, "Int", 0, "UInt", pid, "Ptr")
+    if !hProc
+        return ""
+    try {
+        capChars := 1024
+        buf := Buffer(capChars * 2, 0)
+        sz := capChars
+        if !DllCall("Kernel32\QueryFullProcessImageNameW", "Ptr", hProc, "UInt", 0, "Ptr", buf.Ptr, "UInt*", &sz, "Int")
+            return ""
+        return StrGet(buf.Ptr, sz, "UTF-16")
+    } finally {
+        DllCall("Kernel32\CloseHandle", "Ptr", hProc)
+    }
+}
+
+GetExeBaseName(exePath) {
+    p := Trim(String(exePath))
+    if (p == "")
+        return ""
+    lastSlash := Max(InStr(p, "\", , -1), InStr(p, "/", , -1))
+    return StrLower(lastSlash ? SubStr(p, lastSlash + 1) : p)
+}
+
+GetDirectUwpChildWindowPids(parentHwnd, sourcePath := "") {
+    pids := Map()
+    if !parentHwnd
+        return pids
+    if (GetExeBaseName(sourcePath) != "applicationframehost.exe")
+        return pids
+    winCls := ""
+    try winCls := WinGetClass("ahk_id " parentHwnd)
+    if (winCls != "ApplicationFrameWindow")
+        return pids
+
+    sourcePid := 0
+    DllCall("GetWindowThreadProcessId", "Ptr", parentHwnd, "UInt*", &sourcePid)
+    childHwnd := DllCall("User32\GetWindow", "Ptr", parentHwnd, "UInt", 5, "Ptr") ; GW_CHILD = 5
+    loop 256 {
+        if !childHwnd
+            break
+        cPid := 0
+        DllCall("GetWindowThreadProcessId", "Ptr", childHwnd, "UInt*", &cPid)
+        if (cPid && cPid != sourcePid)
+            pids[cPid] := true
+        childHwnd := DllCall("User32\GetWindow", "Ptr", childHwnd, "UInt", 2, "Ptr") ; GW_HWNDNEXT = 2
+    }
+    return pids
+}
+
+IsGenericShellExe(exeName) {
+    static shellExes := Map(
+        "explorer.exe", true,
+        "svchost.exe", true,
+        "cmd.exe", true,
+        "powershell.exe", true,
+        "pwsh.exe", true,
+        "windowsterminal.exe", true,
+        "services.exe", true,
+        "conhost.exe", true,
+        "runtimebroker.exe", true,
+        "sihost.exe", true,
+        "taskhostw.exe", true,
+        "wininit.exe", true
+    )
+    return shellExes.Has(StrLower(Trim(String(exeName))))
+}
+
+IsPidDescendantOf(childPid, ancestorPid, parentMap, maxDepth := 6) {
+    if (!childPid || !ancestorPid || !IsObject(parentMap))
+        return false
+    if (childPid == ancestorPid)
+        return true
+    cur := childPid
+    seen := Map()
+    loop maxDepth {
+        if (!parentMap.Has(cur) || seen.Has(cur))
+            return false
+        seen[cur] := true
+        parentPid := parentMap[cur]
+        if (parentPid == ancestorPid)
+            return true
+        if (!parentPid || parentPid == cur)
+            return false
+        cur := parentPid
+    }
+    return false
+}
+
+IsClipboardOwnerRelationshipValid(ownerPid, sourcePid, parentMap, uwpChildPids := 0, ownerPath := "", sourcePath := "") {
+    if (!ownerPid || !sourcePid)
+        return false
+    if (ownerPid == sourcePid)
+        return true
+    if (IsObject(uwpChildPids) && uwpChildPids.Has(ownerPid))
+        return true
+
+    ownerBase := GetExeBaseName(ownerPath)
+
+    ; Embedded WebView2 host processes write clipboard on behalf of their hosting window or UWP child.
+    if (ownerBase == "msedgewebview2.exe") {
+        if IsPidDescendantOf(ownerPid, sourcePid, parentMap, 6)
+            return true
+        if IsObject(uwpChildPids) {
+            for cPid in uwpChildPids {
+                if IsPidDescendantOf(ownerPid, cPid, parentMap, 6)
+                    return true
+            }
+        }
+    }
+
+    ; Multi-process same-binary host/renderer browsers/apps (e.g. Chrome/Edge/Electron) excluding Windows shells.
+    if (ownerPath != "" && sourcePath != "" && StrLower(ownerPath) == StrLower(sourcePath) && !IsGenericShellExe(ownerBase)) {
+        if (IsPidDescendantOf(ownerPid, sourcePid, parentMap, 4) || IsPidDescendantOf(sourcePid, ownerPid, parentMap, 4))
+            return true
+    }
+
+    return false
+}
+
+IsClipboardOwnerCompatible(ownerHwnd, sourceHwnd, sourcePid) {
+    if !ownerHwnd
+        return false
+    if (sourceHwnd && ownerHwnd == sourceHwnd)
+        return true
+    prevDetect := A_DetectHiddenWindows
+    DetectHiddenWindows(true)
+    try {
+        ownerPid := 0
+        try ownerPid := WinGetPID("ahk_id " ownerHwnd)
+        if (!ownerPid || !sourcePid)
+            return false
+        if (ownerPid == sourcePid)
+            return true
+        parentMap := GetProcessParentMap()
+        ownerPath := GetProcessImagePath(ownerPid)
+        sourcePath := GetProcessImagePath(sourcePid)
+        uwpChildPids := GetDirectUwpChildWindowPids(sourceHwnd, sourcePath)
+        return IsClipboardOwnerRelationshipValid(ownerPid, sourcePid, parentMap, uwpChildPids, ownerPath, sourcePath)
+    } finally {
+        DetectHiddenWindows(prevDetect)
+    }
+}
+
+StopSelectedTextTranslation() {
+    global SELECTED_TRANSLATE_STATE
+    if SELECTED_TRANSLATE_STATE.timerFn {
+        try SetTimer(SELECTED_TRANSLATE_STATE.timerFn, 0)
+        SELECTED_TRANSLATE_STATE.timerFn := 0
+    }
+    if IsObject(SELECTED_TRANSLATE_STATE.req) {
+        AbortGoogleTranslateRequest(SELECTED_TRANSLATE_STATE.req)
+        SELECTED_TRANSLATE_STATE.req := 0
+    }
+}
+
+TranslateSelectedText(fromTray := false, httpFactory := 0, clipOps := 0) {
+    global TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_MAX_CHARS, SELECTED_TRANSLATE_STATE
+    global CLIPBOARD_OP_IN_PROGRESS, MAIL_SIZE_CHECK_RUNNING
+    if (SELECTED_TRANSLATE_STATE.copyInProgress || CLIPBOARD_OP_IN_PROGRESS || MAIL_SIZE_CHECK_RUNNING)
+        return
+    sourceHwnd := (IsObject(clipOps) && clipOps.HasProp("getSourceHwnd"))
+        ? clipOps.getSourceHwnd.Call(fromTray)
+        : GetCopySourceHwnd(fromTray)
+    if !sourceHwnd {
+        ShowTimedTooltip("⚠️ 텍스트를 복사할 대상 창이 없습니다.`r`n⚠️ No active target window to copy text from.", 2500)
+        return
+    }
+    if !EnsureTranslationConsent()
+        return
+
+    sourcePid := 0
+    if !IsObject(clipOps) {
+        try sourcePid := WinGetPID("ahk_id " sourceHwnd)
+        if !sourcePid {
+            ShowTimedTooltip("⚠️ 대상 창 프로세스를 확인할 수 없어 복사를 취소했습니다.`r`n⚠️ Could not verify target window process.", 2500)
+            return
+        }
+    }
+
+    ; Invalidate any previous in-flight translation immediately before activating sourceHwnd,
+    ; so an old response cannot pop up and steal focus during Ctrl+C.
+    StopSelectedTextTranslation()
+    mySeq := ++SELECTED_TRANSLATE_STATE.seq
+    ToolTip()
+
+    SELECTED_TRANSLATE_STATE.copyInProgress := true
+    CLIPBOARD_OP_IN_PROGRESS := true
+    sourceText := ""
+    copyOk := false
+    try {
+        clipSaved := { ok: false, data: "" }
+        seqAfterClear := 0
+        clipboardTouched := false
+        restoreExpectedSeq := 0
+        foreignClipboardChange := false
+
+        try {
+            if !IsObject(clipOps) {
+                WinActivate("ahk_id " sourceHwnd)
+                if (!WinWaitActive("ahk_id " sourceHwnd, , 0.6) || WinExist("A") != sourceHwnd) {
+                    ShowTimedTooltip("⚠️ 대상 창을 활성화하지 못했습니다.`r`n⚠️ Could not activate the target window.", 2500)
+                    return
+                }
+                Sleep(80)
+                if (WinExist("A") != sourceHwnd) {
+                    ShowTimedTooltip("⚠️ 대상 창 포커스가 바뀌어 복사를 취소했습니다.`r`n⚠️ Target window lost focus before copy.", 2500)
+                    return
+                }
+            }
+
+            clearRes := (IsObject(clipOps) && clipOps.HasProp("backupAndClear"))
+                ? clipOps.backupAndClear.Call(sourceHwnd, &clipSaved, &seqAfterClear)
+                : BackupAndClearClipboardLocked(sourceHwnd, &clipSaved, &seqAfterClear)
+            if !clearRes.ok {
+                if (clearRes.reason == "focus_lost")
+                    ShowTimedTooltip("⚠️ 대상 창 포커스가 바뀌어 복사를 취소했습니다.`r`n⚠️ Target window lost focus before copy.", 2500)
+                else if (clearRes.reason == "incomplete_backup")
+                    ShowTimedTooltip("⚠️ 현재 클립보드 형식을 안전하게 백업할 수 없어 복사를 취소했습니다.`r`n⚠️ Cancelled because existing clipboard formats cannot be backed up.", 3000)
+                else
+                    ShowTimedTooltip("⚠️ 클립보드를 준비하지 못했습니다.`r`n⚠️ Could not prepare clipboard for copy.", 3000)
+                return
+            }
+
+            clipboardTouched := true
+            restoreExpectedSeq := seqAfterClear
+
+            if (IsObject(clipOps) && clipOps.HasProp("waitCopy")) {
+                copiedReady := clipOps.waitCopy.Call(sourceHwnd, seqAfterClear)
+            } else {
+                if (WinExist("A") != sourceHwnd) {
+                    ShowTimedTooltip("⚠️ 대상 창 포커스가 바뀌어 복사를 취소했습니다.`r`n⚠️ Target window lost focus before copy.", 2500)
+                    return
+                }
+                if (DllCall("GetClipboardSequenceNumber", "UInt") != seqAfterClear) {
+                    foreignClipboardChange := true
+                    ShowTimedTooltip("⚠️ 복사 전 클립보드가 변경되어 번역을 취소했습니다.`r`n⚠️ Cancelled because clipboard changed before copy.", 2500)
+                    return
+                }
+                Send("^c")
+                copiedReady := WaitForClipboardTextChange(seqAfterClear, 0.7)
+                if (!copiedReady && DllCall("GetClipboardSequenceNumber", "UInt") == seqAfterClear) {
+                    Sleep(80)
+                    if (WinExist("A") == sourceHwnd && DllCall("GetClipboardSequenceNumber", "UInt") == seqAfterClear) {
+                        SendInput("^c")
+                        copiedReady := WaitForClipboardTextChange(seqAfterClear, 0.8)
+                    }
+                }
+            }
+
+            readRes := (IsObject(clipOps) && clipOps.HasProp("readLocked"))
+                ? clipOps.readLocked.Call(sourceHwnd, sourcePid, seqAfterClear)
+                : ReadClipboardTextLocked(sourceHwnd, sourcePid, seqAfterClear)
+            if (!readRes.lockFailed && !readRes.foreign)
+                restoreExpectedSeq := readRes.seq
+
+            if (!copiedReady || !readRes.ok) {
+                if readRes.foreign {
+                    foreignClipboardChange := true
+                    ShowTimedTooltip("⚠️ 대상 창 포커스가 바뀌거나 다른 앱이 클립보드를 변경해 번역을 취소했습니다.`r`n⚠️ Cancelled because focus or clipboard changed.", 2500)
+                } else if (readRes.reason == "focus_lost") {
+                    ShowTimedTooltip("⚠️ 대상 창 포커스가 바뀌어 복사를 취소했습니다.`r`n⚠️ Target window lost focus before reading.", 2500)
+                } else {
+                    ShowTimedTooltip("⚠️ 선택 텍스트를 복사하지 못했습니다.`r`n텍스트를 선택한 앱이 활성화되어 있는지 확인하세요.", 2500)
+                }
+                return
+            }
+
+            sourceText := readRes.text
+            copyOk := true
+        } finally {
+            if (clipboardTouched && !foreignClipboardChange) {
+                restoreStatus := (IsObject(clipOps) && clipOps.HasProp("restoreLocked"))
+                    ? clipOps.restoreLocked.Call(clipSaved, restoreExpectedSeq)
+                    : RestoreClipboardIfUnchanged(clipSaved, restoreExpectedSeq)
+                if (restoreStatus == "failed")
+                    ShowTimedTooltip("⚠️ 원래 클립보드를 복원하지 못했습니다.`r`n⚠️ Could not restore original clipboard.", 3000)
+                else if (restoreStatus == "partial")
+                    ShowTimedTooltip("⚠️ 일부 특수 클립보드 형식을 제외한 내용만 복원되었습니다.`r`n⚠️ Original clipboard was partially restored.", 3000)
+                else if (restoreStatus == "changed")
+                    ShowTimedTooltip("⚠️ 클립보드가 변경되어 원래 내용을 복원하지 않았습니다.`r`n⚠️ Original clipboard was not restored because clipboard changed.", 3000)
+            }
+            DisposeClipboardBackup(clipSaved)
+            clipSaved := { ok: false, data: "" }
+        }
+    } finally {
+        SELECTED_TRANSLATE_STATE.copyInProgress := false
+        CLIPBOARD_OP_IN_PROGRESS := false
+    }
+
+    if (!copyOk || SELECTED_TRANSLATE_STATE.seq != mySeq)
+        return
+
+    if (sourceText == "") {
+        ToolTip("⚠️ 선택된 텍스트가 없습니다.`r`n⚠️ No selected text.")
+        SetTimer(() => ToolTip(), -2500)
+        return
+    }
+
+    if (StrLen(sourceText) > TEXT_TRANSLATE_MAX_CHARS) {
+        ToolTip("⚠️ 선택 텍스트가 너무 깁니다. " TEXT_TRANSLATE_MAX_CHARS "자 이하만 번역합니다.`r`n⚠️ Selected text is too long.")
+        SetTimer(() => ToolTip(), -3500)
+        return
+    }
+
+    ToolTip(UIText("translating"))
+    prevCritical := Critical("On")
+    try {
+        if (SELECTED_TRANSLATE_STATE.seq != mySeq)
+            return
+        reqState := StartGoogleTranslateRequest(sourceText, TEXT_TRANSLATE_LANG, 30000, httpFactory)
+        if (SELECTED_TRANSLATE_STATE.seq != mySeq) {
+            AbortGoogleTranslateRequest(reqState)
+            return
+        }
+
+        myReq := reqState
+        mySource := sourceText
+        SELECTED_TRANSLATE_STATE.req := myReq
+        SELECTED_TRANSLATE_STATE.sourceText := mySource
+        PollSelectedTranslate(*) {
+            if (SELECTED_TRANSLATE_STATE.seq != mySeq || SELECTED_TRANSLATE_STATE.req != myReq) {
+                try SetTimer(PollSelectedTranslate, 0)
+                AbortGoogleTranslateRequest(myReq)
+                return
+            }
+            res := PollGoogleTranslateRequest(myReq)
+            prevPollCrit := Critical("On")
+            try {
+                if (SELECTED_TRANSLATE_STATE.seq != mySeq || SELECTED_TRANSLATE_STATE.req != myReq) {
+                    try SetTimer(PollSelectedTranslate, 0)
+                    AbortGoogleTranslateRequest(myReq)
+                    return
+                }
+                if (res.status == "pending")
+                    return
+                StopSelectedTextTranslation()
+                if (SELECTED_TRANSLATE_STATE.seq != mySeq)
+                    return
+                if (res.status == "ok") {
+                    ToolTip()
+                    ShowTextTranslationPopup(mySource, res.text, httpFactory)
+                } else {
+                    ToolTip(UIText("translate_failed", Map("error", ShortErrorMessage(res.error))))
+                    SetTimer(() => ToolTip(), -3500)
+                }
+            } finally {
+                Critical(prevPollCrit)
+            }
+        }
+        SELECTED_TRANSLATE_STATE.timerFn := PollSelectedTranslate
+        SetTimer(PollSelectedTranslate, 25)
+    } catch as e {
+        if (SELECTED_TRANSLATE_STATE.seq == mySeq) {
+            ToolTip(UIText("translate_failed", Map("error", ShortErrorMessage(e.Message))))
+            SetTimer(() => ToolTip(), -3500)
+        }
+    } finally {
+        Critical(prevCritical)
+    }
+}
+
+StartGoogleTranslateRequest(text, targetLang, timeoutMs := 30000, httpFactory := 0) {
     global TEXT_TRANSLATE_MAX_CHARS
     if !IsTextTranslateLangSupported(targetLang)
         targetLang := "ko"
@@ -1447,17 +2327,90 @@ TranslateTextViaGoogle(text, targetLang) {
     url := "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl="
         . targetLang . "&dt=t&q=" . UriEncode(text)
 
-    http := ComObject("WinHttp.WinHttpRequest.5.1")
-    http.Open("GET", url, false)
+    http := IsObject(httpFactory) ? httpFactory() : ComObject("WinHttp.WinHttpRequest.5.1")
     ; (resolve, connect, send, receive) in ms — tolerant of corporate proxies and slow links.
     http.SetTimeouts(5000, 5000, 5000, 15000)
+    http.Open("GET", url, true)
     http.SetRequestHeader("User-Agent", "Mozilla/5.0")
     http.Send()
+    return { http: http, startedTick: DllCall("GetTickCount64", "Int64"), timeoutMs: timeoutMs, done: false }
+}
 
-    if (http.Status != 200)
-        throw Error("HTTP " http.Status)
+AbortGoogleTranslateRequest(reqState) {
+    if (IsObject(reqState) && !reqState.done) {
+        reqState.done := true
+        try reqState.http.Abort()
+    }
+}
 
-    result := ParseGoogleTranslateResponse(http.ResponseText)
+PollGoogleTranslateRequest(reqState) {
+    if (!IsObject(reqState) || reqState.done)
+        return { status: "error", text: "", error: "Translation cancelled" }
+
+    ready := false
+    try {
+        ready := !!reqState.http.WaitForResponse(0)
+    } catch as e {
+        AbortGoogleTranslateRequest(reqState)
+        return { status: "error", text: "", error: e.Message }
+    }
+
+    if !ready {
+        if ((DllCall("GetTickCount64", "Int64") - reqState.startedTick) >= reqState.timeoutMs) {
+            AbortGoogleTranslateRequest(reqState)
+            return { status: "error", text: "", error: "Translation timed out" }
+        }
+        return { status: "pending", text: "", error: "" }
+    }
+
+    reqState.done := true
+    try {
+        statusCode := reqState.http.Status
+        if (statusCode != 200)
+            return { status: "error", text: "", error: "HTTP " statusCode }
+        result := ParseGoogleTranslateResponse(reqState.http.ResponseText)
+        if (result == "")
+            return { status: "error", text: "", error: "Empty result" }
+        return { status: "ok", text: result, error: "" }
+    } catch as e {
+        return { status: "error", text: "", error: e.Message }
+    }
+}
+
+AwaitWinHttpResponse(http, cancelFn := 0, timeoutMs := 30000) {
+    reqState := { http: http, startedTick: DllCall("GetTickCount64", "Int64"), timeoutMs: timeoutMs, done: false }
+    loop {
+        if (IsObject(cancelFn) && cancelFn()) {
+            AbortGoogleTranslateRequest(reqState)
+            throw Error("Translation cancelled")
+        }
+        ready := false
+        try {
+            ready := !!http.WaitForResponse(0)
+        } catch as e {
+            AbortGoogleTranslateRequest(reqState)
+            throw e
+        }
+        if ready {
+            reqState.done := true
+            return true
+        }
+        if ((DllCall("GetTickCount64", "Int64") - reqState.startedTick) >= timeoutMs) {
+            AbortGoogleTranslateRequest(reqState)
+            throw Error("Translation timed out")
+        }
+        Sleep(15)
+    }
+}
+
+TranslateTextViaGoogle(text, targetLang, cancelFn := 0, timeoutMs := 30000, httpFactory := 0) {
+    reqState := StartGoogleTranslateRequest(text, targetLang, timeoutMs, httpFactory)
+    AwaitWinHttpResponse(reqState.http, cancelFn, timeoutMs)
+
+    if (reqState.http.Status != 200)
+        throw Error("HTTP " reqState.http.Status)
+
+    result := ParseGoogleTranslateResponse(reqState.http.ResponseText)
     if (result == "")
         throw Error("Empty result")
 
@@ -1587,32 +2540,6 @@ GetTextTranslationPopupLangItems() {
     return langItems
 }
 
-UpdateTextTranslationPopupResult(sourceText, selectedLabel, resultEdit, currentTextRef) {
-    if (selectedLabel == "ORIGINAL") {
-        try {
-            currentTextRef.Value := sourceText
-            resultEdit.Value := sourceText
-        }
-        return
-    }
-
-    targetLang := GetTextTranslateLangCodeByLabel(selectedLabel)
-    try resultEdit.Value := "🌐 Translating..."
-
-    try {
-        translated := TranslateTextViaGoogle(sourceText, targetLang)
-        try {
-            currentTextRef.Value := translated
-            resultEdit.Value := translated
-        }
-    } catch as e {
-        try {
-            currentTextRef.Value := ""
-            resultEdit.Value := "❌ Translation failed: " ShortErrorMessage(e.Message)
-        }
-    }
-}
-
 GetCenteredPositionOnMouseMonitor(windowW, windowH) {
     CoordMode("Mouse", "Screen")
     MouseGetPos(&mx, &my)
@@ -1656,7 +2583,7 @@ GetPopupPositionNearMouse(popupW, popupH) {
     }
 }
 
-ShowTextTranslationPopup(sourceText, translatedText) {
+ShowTextTranslationPopup(sourceText, translatedText, httpFactory := 0) {
     global TextTranslatePopupHwnd, TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_FONT_SIZE
 
     if (TextTranslatePopupHwnd && WinExist("ahk_id " TextTranslatePopupHwnd))
@@ -1684,22 +2611,133 @@ ShowTextTranslationPopup(sourceText, translatedText) {
     CopyBtn := PopGui.Add("Button", "x218 y220 w90 h30", "Copy")
     CloseBtn := PopGui.Add("Button", "x316 y220 w90 h30", "Close")
 
-    ; Store the currently displayed text in an object shared by internal events.
+    ; Store the currently displayed text and request state shared by internal events.
     currentText := { Value: translatedText }
+    popupState := { alive: true, requestSeq: 0, activeReq: 0, timerFn: 0, launchTimerFn: 0 }
 
-    ; ── ComboBox change triggers automatic retranslation ──
+    StopPopupTranslation() {
+        if popupState.launchTimerFn {
+            try SetTimer(popupState.launchTimerFn, 0)
+            popupState.launchTimerFn := 0
+        }
+        if popupState.timerFn {
+            try SetTimer(popupState.timerFn, 0)
+            popupState.timerFn := 0
+        }
+        if IsObject(popupState.activeReq) {
+            AbortGoogleTranslateRequest(popupState.activeReq)
+            popupState.activeReq := 0
+        }
+    }
+
+    LaunchPopupTranslation(reqSeq, targetLang) {
+        if (!popupState.alive || popupState.requestSeq != reqSeq)
+            return
+        popupState.launchTimerFn := 0
+        reqState := 0
+        try {
+            reqState := StartGoogleTranslateRequest(sourceText, targetLang, 30000, httpFactory)
+
+            prevCrit2 := Critical("On")
+            try {
+                if (!popupState.alive || popupState.requestSeq != reqSeq) {
+                    AbortGoogleTranslateRequest(reqState)
+                    return
+                }
+
+                myReq := reqState
+                popupState.activeReq := myReq
+                PollPopupTranslation(*) {
+                    if (!popupState.alive || popupState.requestSeq != reqSeq || popupState.activeReq != myReq) {
+                        try SetTimer(PollPopupTranslation, 0)
+                        AbortGoogleTranslateRequest(myReq)
+                        return
+                    }
+                    res := PollGoogleTranslateRequest(myReq)
+                    prevPollCrit := Critical("On")
+                    try {
+                        if (!popupState.alive || popupState.requestSeq != reqSeq || popupState.activeReq != myReq) {
+                            try SetTimer(PollPopupTranslation, 0)
+                            AbortGoogleTranslateRequest(myReq)
+                            return
+                        }
+                        if (res.status == "pending")
+                            return
+                        StopPopupTranslation()
+                        if (!popupState.alive || popupState.requestSeq != reqSeq)
+                            return
+                        if (res.status == "ok") {
+                            currentText.Value := res.text
+                            ResultEdit.Value := res.text
+                            CopyBtn.Enabled := true
+                        } else {
+                            currentText.Value := ""
+                            ResultEdit.Value := "❌ Translation failed: " ShortErrorMessage(res.error)
+                            CopyBtn.Enabled := false
+                        }
+                    } finally {
+                        Critical(prevPollCrit)
+                    }
+                }
+                popupState.timerFn := PollPopupTranslation
+                SetTimer(PollPopupTranslation, 25)
+            } finally {
+                Critical(prevCrit2)
+            }
+        } catch as e {
+            prevCrit3 := Critical("On")
+            try {
+                if (popupState.alive && popupState.requestSeq == reqSeq) {
+                    currentText.Value := ""
+                    ResultEdit.Value := "❌ Translation failed: " ShortErrorMessage(e.Message)
+                    CopyBtn.Enabled := false
+                }
+            } finally {
+                Critical(prevCrit3)
+            }
+        }
+    }
+
+    ; ── ComboBox change triggers non-blocking timer-polled retranslation ──
     OnLangChange(*) {
-        selectedLabel := LangCombo.Text
-        if (selectedLabel != "ORIGINAL") {
+        launchFn := 0
+        prevCrit1 := Critical("On")
+        try {
+            if !popupState.alive
+                return
+            selectedLabel := LangCombo.Text
+            StopPopupTranslation()
+            reqSeq := ++popupState.requestSeq
+
+            if (selectedLabel == "ORIGINAL") {
+                currentText.Value := sourceText
+                ResultEdit.Value := sourceText
+                CopyBtn.Enabled := true
+                return
+            }
+
             targetLang := GetTextTranslateLangCodeByLabel(selectedLabel)
             SetTextTranslateLang(targetLang)
+            if (!popupState.alive || popupState.requestSeq != reqSeq)
+                return
+            CopyBtn.Enabled := false
+            currentText.Value := ""
+            ResultEdit.Value := UIText("translating")
+
+            launchFn := LaunchPopupTranslation.Bind(reqSeq, targetLang)
+            popupState.launchTimerFn := launchFn
+        } finally {
+            Critical(prevCrit1)
         }
-        UpdateTextTranslationPopupResult(sourceText, selectedLabel, ResultEdit, currentText)
+        if (launchFn && popupState.alive && popupState.launchTimerFn == launchFn)
+            SetTimer(launchFn, -1)
     }
     LangCombo.OnEvent("Change", OnLangChange)
 
     ; ── Copy button ──
     CopyTranslated(*) {
+        if !CopyBtn.Enabled
+            return
         A_Clipboard := currentText.Value
         ToolTip("✅ 번역 결과 복사 완료`r`n✅ Translation copied.")
         SetTimer(() => ToolTip(), -1500)
@@ -1707,8 +2745,17 @@ ShowTextTranslationPopup(sourceText, translatedText) {
 
     ; ── Close handling ──
     DestroyPopup(*) {
-        global TextTranslatePopupHwnd := 0
-        PopGui.Destroy()
+        global TextTranslatePopupHwnd
+        prevDestroyCrit := Critical("On")
+        try {
+            TextTranslatePopupHwnd := 0
+            popupState.alive := false
+            popupState.requestSeq++
+            StopPopupTranslation()
+            try PopGui.Destroy()
+        } finally {
+            Critical(prevDestroyCrit)
+        }
     }
 
     CopyBtn.OnEvent("Click", CopyTranslated)
@@ -1751,39 +2798,109 @@ ShowTextTranslationPopup(sourceText, translatedText) {
     TextTranslatePopupHwnd := PopGui.Hwnd
 }
 
-SelectArea() {
+SelectArea(waitForPress := false) {
+    global CAPTURE_CANCELLED
     EnsurePerMonitorDpiAwareness()
-    CoordMode "Mouse", "Screen"
-    MouseGetPos &MX, &MY
+    CoordMode("Mouse", "Screen")
+    CatchGui := 0
+    SelGui := 0
+    escCancelled := false
+    MX := 0
+    MY := 0
+    MXend := 0
+    MYend := 0
 
-    SelGui := Gui("+AlwaysOnTop -Caption +Border +ToolWindow -DPIScale")
-    WinSetTransparent 80, SelGui.Hwnd
-    SelGui.BackColor := "Yellow"
+    try {
+        if (waitForPress) {
+            vx := SysGet(76), vy := SysGet(77), vw := SysGet(78), vh := SysGet(79)
+            if (vw <= 0 || vh <= 0)
+                vx := 0, vy := 0, vw := A_ScreenWidth, vh := A_ScreenHeight
+            CatchGui := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale")
+            CatchGui.BackColor := "000000"
+            WinSetTransparent(1, CatchGui.Hwnd)
+            CatchGui.Show("x" vx " y" vy " w" vw " h" vh " NA")
 
-    loop {
-        if !GetKeyState("LButton", "P")
-            break
-        if GetKeyState("Esc", "P") {
-            SelGui.Destroy()
-            return { X: 0, Y: 0, W: 0, H: 0 }
+            ToolTip(UIText("capture_drag_prompt"))
+            waitStart := DllCall("GetTickCount64", "Int64")
+            pressed := false
+            loop {
+                if (CAPTURE_CANCELLED || GetKeyState("Esc", "P")) {
+                    escCancelled := true
+                    return { X: 0, Y: 0, W: 0, H: 0, reason: "esc" }
+                }
+                if GetKeyState("RButton", "P") {
+                    KeyWait("RButton", "T2")
+                    return { X: 0, Y: 0, W: 0, H: 0, reason: "esc" }
+                }
+                if GetKeyState("LButton", "P") {
+                    pressed := true
+                    break
+                }
+                if (DllCall("GetTickCount64", "Int64") - waitStart >= 15000)
+                    break
+                Sleep(10)
+            }
+            ToolTip()
+            if !pressed
+                return { X: 0, Y: 0, W: 0, H: 0, reason: "timeout" }
+        } else if (CAPTURE_CANCELLED || GetKeyState("Esc", "P")) {
+            escCancelled := true
+            return { X: 0, Y: 0, W: 0, H: 0, reason: "esc" }
+        } else if !GetKeyState("LButton", "P") {
+            return { X: 0, Y: 0, W: 0, H: 0, reason: "not_pressed" }
         }
-        Sleep 10
-        MouseGetPos &MXend, &MYend
-        w := Abs(MX - MXend)
-        h := Abs(MY - MYend)
+
+        MouseGetPos(&MX, &MY)
+        SelGui := Gui("+AlwaysOnTop -Caption +Border +ToolWindow +E0x20 -DPIScale")
+        WinSetTransparent(80, SelGui.Hwnd)
+        SelGui.BackColor := "Yellow"
+
+        loop {
+            if (CAPTURE_CANCELLED || GetKeyState("Esc", "P")) {
+                escCancelled := true
+                return { X: 0, Y: 0, W: 0, H: 0, reason: "esc" }
+            }
+            if !GetKeyState("LButton", "P")
+                break
+            Sleep(10)
+            if (CAPTURE_CANCELLED || GetKeyState("Esc", "P")) {
+                escCancelled := true
+                return { X: 0, Y: 0, W: 0, H: 0, reason: "esc" }
+            }
+            MouseGetPos(&MXend, &MYend)
+            selW := Abs(MX - MXend)
+            selH := Abs(MY - MYend)
+            selX := (MX < MXend) ? MX : MXend
+            selY := (MY < MYend) ? MY : MYend
+            if (selW > 0 && selH > 0)
+                SelGui.Show("x" selX " y" selY " w" selW " h" selH " NA")
+        }
+
+        if (CAPTURE_CANCELLED || GetKeyState("Esc", "P")) {
+            escCancelled := true
+            return { X: 0, Y: 0, W: 0, H: 0, reason: "esc" }
+        }
+
+        MouseGetPos(&MXend, &MYend)
         X := (MX < MXend) ? MX : MXend
         Y := (MY < MYend) ? MY : MYend
-        SelGui.Show("x" X " y" Y " w" w " h" h " NA")
+        W := Abs(MX - MXend)
+        H := Abs(MY - MYend)
+        return { X: X, Y: Y, W: W, H: H, reason: (W >= 10 && H >= 10) ? "ok" : "too_small" }
+    } finally {
+        if (waitForPress)
+            ToolTip()
+        if IsObject(SelGui)
+            try SelGui.Destroy()
+        if IsObject(CatchGui)
+            try CatchGui.Destroy()
+        ; Keep CAPTURE_IN_PROGRESS active until physical Esc is released so held Esc key-repeat
+        ; does not close existing floating clip windows via SCW_CloseWin().
+        if escCancelled {
+            while GetKeyState("Esc", "P")
+                Sleep(15)
+        }
     }
-    SelGui.Destroy()
-
-    MouseGetPos &MXend, &MYend
-    X := (MX < MXend) ? MX : MXend
-    Y := (MY < MYend) ? MY : MYend
-    W := Abs(MX - MXend)
-    H := Abs(MY - MYend)
-
-    return { X: X, Y: Y, W: W, H: H }
 }
 
 DrawRectPreview(bgColor, hasBorder := true) {
@@ -2553,10 +3670,13 @@ AllocClipboardGlobalFromBuffer(buf) {
     }
 }
 
-SetBitmapToClipboardLossless(pBitmap) {
+SetBitmapToClipboardLossless(pBitmap, &outSeq := 0) {
+    outSeq := 0
     hDib := 0
     hPng := 0
     clipOpened := false
+    prevCritical := 0
+    criticalEntered := false
     try {
         dibBuf := BuildDibClipboardBuffer(pBitmap)
         if !IsObject(dibBuf)
@@ -2573,13 +3693,9 @@ SetBitmapToClipboardLossless(pBitmap) {
                 hPng := AllocClipboardGlobalFromBuffer(pngBuf)
         }
 
-        loop 6 {
-            if DllCall("OpenClipboard", "Ptr", A_ScriptHwnd, "Int") {
-                clipOpened := true
-                break
-            }
-            Sleep(20)
-        }
+        prevCritical := Critical("On")
+        criticalEntered := true
+        clipOpened := OpenClipboardWithRetry()
         if !clipOpened
             throw Error("Could not open clipboard")
         if !DllCall("EmptyClipboard", "Int")
@@ -2589,9 +3705,12 @@ SetBitmapToClipboardLossless(pBitmap) {
         if !DllCall("SetClipboardData", "UInt", 8, "Ptr", hDib, "Ptr") ; CF_DIB = 8
             throw Error("Could not copy image to clipboard")
         hDib := 0
+        outSeq := CloseClipboardAndCaptureOwnedSeq(&clipOpened)
     } finally {
         if clipOpened
             try DllCall("CloseClipboard")
+        if criticalEntered
+            Critical(prevCritical)
         if hPng
             try DllCall("GlobalFree", "Ptr", hPng)
         if hDib
@@ -3057,6 +4176,10 @@ ShowOcrResultPopup(text, engine, language, warning := "", translateFn := 0, sour
     onMsgAttached := false
     wmCommandHandler := 0
     transTimerFn := 0
+    transPollTimerFn := 0
+    transReqSeq := 0
+    activeTransReq := 0
+    activeTransMeta := 0
     ocrTimerFn := 0
     pendingRequest := 0
     pendingOcrRequest := 0
@@ -3072,10 +4195,27 @@ ShowOcrResultPopup(text, engine, language, warning := "", translateFn := 0, sour
             try Gdip_DisposeImage(bmp)
     }
 
+    StopOcrTranslationPoll(resetBusy := false) {
+        if transPollTimerFn {
+            try SetTimer(transPollTimerFn, 0)
+            transPollTimerFn := 0
+        }
+        if IsObject(activeTransReq) {
+            AbortGoogleTranslateRequest(activeTransReq)
+            activeTransReq := 0
+            inFlight := false
+        }
+        activeTransMeta := 0
+        if resetBusy
+            isBusy := false
+    }
+
     CleanupPopupState(*) {
         global OcrResultPopupHwnd
+        transReqSeq++
         if transTimerFn
             try SetTimer(transTimerFn, 0)
+        StopOcrTranslationPoll(true)
         if ocrTimerFn
             try SetTimer(ocrTimerFn, 0)
         if IsObject(activeOcrCancel)
@@ -3331,6 +4471,7 @@ ShowOcrResultPopup(text, engine, language, warning := "", translateFn := 0, sour
             req := pendingRequest
             pendingRequest := 0
             inFlight := true
+            startedAsync := false
             try {
                 if (!IsObject(req) || !IsPopupAlive())
                     return
@@ -3346,19 +4487,88 @@ ShowOcrResultPopup(text, engine, language, warning := "", translateFn := 0, sour
 
                 targetLang := GetTextTranslateLangCodeByLabel(req.label)
                 resultEdit.Value := UIText("translating")
-                translatedText := IsObject(translateFn)
-                    ? translateFn(req.source, targetLang)
-                    : TranslateTextViaGoogle(req.source, targetLang)
-                if !IsPopupAlive()
-                    return
+                if IsObject(translateFn) {
+                    translatedText := translateFn(req.source, targetLang)
+                    if !IsPopupAlive()
+                        return
 
-                translationCache[req.cacheKey] := translatedText
-                lastLangIndex := req.index
-                activeSourceText := req.source
-                activeIsSelection := req.isSelection
-                currentText.Value := translatedText
-                resultEdit.Value := translatedText
-                UpdateDetailsLabel(req.isSelection)
+                    translationCache[req.cacheKey] := translatedText
+                    lastLangIndex := req.index
+                    activeSourceText := req.source
+                    activeIsSelection := req.isSelection
+                    currentText.Value := translatedText
+                    resultEdit.Value := translatedText
+                    UpdateDetailsLabel(req.isSelection)
+                    return
+                }
+
+                StopOcrTranslationPoll(false)
+                prevCritical := Critical("On")
+                try {
+                    myTransSeq := ++transReqSeq
+                    if !IsPopupAlive()
+                        return
+                    myTransReq := StartGoogleTranslateRequest(req.source, targetLang, 30000)
+                    if (!IsPopupAlive() || transReqSeq != myTransSeq) {
+                        AbortGoogleTranslateRequest(myTransReq)
+                        return
+                    }
+                    myTransMeta := req
+                    activeTransReq := myTransReq
+                    activeTransMeta := myTransMeta
+                    PollOcrTranslation(*) {
+                        if (!IsPopupAlive() || transReqSeq != myTransSeq || activeTransReq != myTransReq) {
+                            try SetTimer(PollOcrTranslation, 0)
+                            AbortGoogleTranslateRequest(myTransReq)
+                            if !IsPopupAlive()
+                                DisposeOwnedBitmap()
+                            return
+                        }
+                        res := PollGoogleTranslateRequest(myTransReq)
+                        prevPollCrit := Critical("On")
+                        try {
+                            if (!IsPopupAlive() || transReqSeq != myTransSeq || activeTransReq != myTransReq) {
+                                try SetTimer(PollOcrTranslation, 0)
+                                AbortGoogleTranslateRequest(myTransReq)
+                                if !IsPopupAlive()
+                                    DisposeOwnedBitmap()
+                                return
+                            }
+                            if (res.status == "pending")
+                                return
+
+                            StopOcrTranslationPoll(false)
+                            if (!IsPopupAlive() || transReqSeq != myTransSeq) {
+                                isBusy := false
+                                DisposeOwnedBitmap()
+                                return
+                            }
+
+                            if (res.status == "ok") {
+                                translationCache[myTransMeta.cacheKey] := res.text
+                                lastLangIndex := myTransMeta.index
+                                activeSourceText := myTransMeta.source
+                                activeIsSelection := myTransMeta.isSelection
+                                currentText.Value := res.text
+                                resultEdit.Value := res.text
+                                UpdateDetailsLabel(myTransMeta.isSelection)
+                            } else {
+                                try langCombo.Choose(lastLangIndex)
+                                try resultEdit.Value := currentText.Value
+                                ShowTimedTooltip(UIText("translate_failed", Map("error", ShortErrorMessage(res.error))), 3500)
+                            }
+                            isBusy := false
+                            SetPopupBusyControls(true)
+                        } finally {
+                            Critical(prevPollCrit)
+                        }
+                    }
+                    transPollTimerFn := PollOcrTranslation
+                    startedAsync := true
+                    SetTimer(PollOcrTranslation, 25)
+                } finally {
+                    Critical(prevCritical)
+                }
             } catch as e {
                 if IsPopupAlive() {
                     try langCombo.Choose(lastLangIndex)
@@ -3366,13 +4576,15 @@ ShowOcrResultPopup(text, engine, language, warning := "", translateFn := 0, sour
                     ShowTimedTooltip(UIText("translate_failed", Map("error", ShortErrorMessage(e.Message))), 3500)
                 }
             } finally {
-                pendingRequest := 0
-                inFlight := false
-                isBusy := false
-                if IsPopupAlive()
-                    SetPopupBusyControls(true)
-                else
-                    DisposeOwnedBitmap()
+                if !startedAsync {
+                    pendingRequest := 0
+                    inFlight := false
+                    isBusy := false
+                    if IsPopupAlive()
+                        SetPopupBusyControls(true)
+                    else
+                        DisposeOwnedBitmap()
+                }
             }
         }
         transTimerFn := ExecutePendingOcrTranslation

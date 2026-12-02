@@ -183,6 +183,7 @@ RunHealthCheckSuite(errors) {
     Check(() => CheckOcrInputPreprocessing(), "OCR input preprocessing scales small captures and pads uniform borders")
     Check(() => CheckAnnotationTools(), "annotation number pin, mosaic alpha integrity, and DPI coordinate mapping")
     Check(() => CheckClipboardAndOutputQuality(), "1:1 output bitmap fidelity and lossless PNG/DIB clipboard encoding")
+    Check(() => CheckCaptureAndTranslationReliability(), "capture UX strings, async HTTP polling cancellation, and stale popup generation guards")
 }
 
 CheckSettingsSetterFailure() {
@@ -1183,6 +1184,9 @@ CheckClipboardAndOutputQuality() {
     src := 0, outOrig := 0, outScaled := 0, decoded := 0
     gSrc := 0, bWhite := 0, bAccent := 0, pPen := 0
     pStream := 0, hMem := 0
+    userClipBak := { ok: false, data: "" }
+    imgTestSeq := 0
+    clipTouched := false
     try {
         token := Gdip_Startup()
         if !token
@@ -1260,9 +1264,16 @@ CheckClipboardAndOutputQuality() {
             return false
 
         if (EnvGet("CLIPOCR_TEST_LIVE_CLIPBOARD") == "1") {
-            savedClip := ClipboardAll()
+            clrLive := BackupAndClearClipboardLocked(0, &userClipBak, &imgTestSeq, false)
+            if (!clrLive.ok || !userClipBak.ok || !imgTestSeq)
+                return false
             clipTouched := true
-            SetBitmapToClipboardLossless(src)
+            nextImgSeq := 0
+            setBmpOk := SetBitmapToClipboardIfUnchangedForTest(src, imgTestSeq, &nextImgSeq)
+            if (nextImgSeq != 0)
+                imgTestSeq := nextImgSeq
+            if !setBmpOk
+                return false
             pngFmt := DllCall("RegisterClipboardFormatW", "WStr", "PNG", "UInt")
             if (!pngFmt || !DllCall("IsClipboardFormatAvailable", "UInt", pngFmt, "Int")
                 || !DllCall("IsClipboardFormatAvailable", "UInt", 8, "Int"))
@@ -1332,13 +1343,16 @@ CheckClipboardAndOutputQuality() {
             } finally {
                 try DllCall("CloseClipboard")
             }
-            A_Clipboard := savedClip
+            liveRestRes := RestoreUserClipboardForTest(userClipBak, imgTestSeq)
+            if (liveRestRes != "restored")
+                return false
             clipTouched := false
         }
         return true
     } finally {
-        if IsSet(clipTouched) && clipTouched
-            A_Clipboard := savedClip
+        if (clipTouched && userClipBak.ok && imgTestSeq != 0)
+            try RestoreUserClipboardForTest(userClipBak, imgTestSeq)
+        DisposeClipboardBackup(userClipBak)
         if decoded
             try Gdip_DisposeImage(decoded)
         if outScaled
@@ -1362,6 +1376,1330 @@ CheckClipboardAndOutputQuality() {
         if token
             try Gdip_Shutdown(token)
     }
+}
+
+class MockWinHttpRequest {
+    readyAfter := 1
+    polls := 0
+    aborted := false
+    throwOnWait := false
+    openedAsync := false
+    sent := false
+    onWaitFn := 0
+    onWaitFired := false
+    onSendFn := 0
+    onSendFired := false
+    Status := 200
+    ResponseText := ""
+
+    __New(readyAfter := 1, throwOnWait := false, responseText := '[[["안녕","hello"]]]', onWaitFn := 0, onSendFn := 0) {
+        this.readyAfter := readyAfter
+        this.throwOnWait := throwOnWait
+        this.ResponseText := responseText
+        this.onWaitFn := onWaitFn
+        this.onSendFn := onSendFn
+    }
+
+    SetTimeouts(resolveMs, connectMs, sendMs, receiveMs) {
+    }
+
+    Open(method, url, isAsync := false) {
+        this.openedAsync := !!isAsync
+    }
+
+    SetRequestHeader(name, value) {
+    }
+
+    Send() {
+        this.sent := true
+        if (IsObject(this.onSendFn) && !this.onSendFired) {
+            this.onSendFired := true
+            this.onSendFn.Call(this)
+        }
+    }
+
+    WaitForResponse(timeout := 0) {
+        this.polls++
+        if (IsObject(this.onWaitFn) && !this.onWaitFired) {
+            this.onWaitFired := true
+            this.onWaitFn.Call(this)
+        }
+        if this.throwOnWait
+            throw Error("simulated network failure")
+        return this.polls >= this.readyAfter
+    }
+
+    Abort() {
+        this.aborted := true
+    }
+}
+
+CheckCaptureAndTranslationReliability() {
+    ; 1. Verify all 6 languages are populated for capture feedback strings and explicit left-drag hints.
+    tbl := BuildUIStringTable()
+    for _, key in ["startup_ready", "capture_drag_prompt", "capture_drag_hint", "capture_timeout"] {
+        if !tbl.Has(key)
+            return false
+        for _, lang in ["ko", "en", "pl", "de", "fr", "es"] {
+            if (!tbl[key].Has(lang) || Trim(tbl[key][lang]) == "")
+                return false
+        }
+    }
+    if (InStr(tbl["startup_ready"]["ko"], "Win+왼쪽 드래그") == 0 || InStr(tbl["startup_ready"]["en"], "Win+Left-Drag") == 0)
+        return false
+
+    ; 2. Verify AwaitWinHttpResponse succeeds after pending polls without aborting.
+    okHttp := MockWinHttpRequest(3, false)
+    if (!AwaitWinHttpResponse(okHttp, 0, 2000) || okHttp.aborted || okHttp.polls != 3)
+        return false
+
+    ; 3. Verify TranslateTextViaGoogle uses async WinHTTP (Open(..., true)) + AwaitWinHttpResponse and parses response.
+    txMock := MockWinHttpRequest(2, false, '[[["안녕","hello",null,null,10]],null,"en"]')
+    txOut := TranslateTextViaGoogle("hello", "ko", 0, 2000, () => txMock)
+    if (!txMock.openedAsync || !txMock.sent || txMock.polls != 2 || txOut != "안녕")
+        return false
+
+    ; 4. Verify StartGoogleTranslateRequest + PollGoogleTranslateRequest non-blocking timer primitives.
+    pollMock := MockWinHttpRequest(2, false, '[[["안녕하세요","hello"]]]')
+    pollReq := StartGoogleTranslateRequest("hello", "ko", 2000, () => pollMock)
+    r1 := PollGoogleTranslateRequest(pollReq)
+    r2 := PollGoogleTranslateRequest(pollReq)
+    if (r1.status != "pending" || r2.status != "ok" || r2.text != "안녕하세요" || pollMock.aborted)
+        return false
+
+    errStatusMock := MockWinHttpRequest(1, false, "err")
+    errStatusMock.Status := 503
+    errStatusReq := StartGoogleTranslateRequest("hello", "ko", 2000, () => errStatusMock)
+    rs := PollGoogleTranslateRequest(errStatusReq)
+    if (rs.status != "error" || InStr(rs.error, "HTTP 503") == 0)
+        return false
+
+    ; 5. Verify cancellation aborts in-flight WinHTTP request cleanly.
+    cancelHttp := MockWinHttpRequest(999, false)
+    cancelTicks := 0
+    cancelled := false
+    CheckCancel(*) {
+        cancelTicks++
+        return cancelTicks >= 2
+    }
+    try {
+        AwaitWinHttpResponse(cancelHttp, CheckCancel, 2000)
+    } catch as e {
+        cancelled := (InStr(e.Message, "cancelled") > 0)
+    }
+    if (!cancelled || !cancelHttp.aborted)
+        return false
+
+    ; 6. Verify timeout aborts request and surfaces timeout error.
+    timeoutHttp := MockWinHttpRequest(999, false)
+    timedOut := false
+    try {
+        AwaitWinHttpResponse(timeoutHttp, 0, 40)
+    } catch as e {
+        timedOut := (InStr(e.Message, "timed out") > 0)
+    }
+    if (!timedOut || !timeoutHttp.aborted)
+        return false
+
+    ; 7. Verify network failure aborts and propagates error.
+    errHttp := MockWinHttpRequest(1, true)
+    errored := false
+    try {
+        AwaitWinHttpResponse(errHttp, 0, 2000)
+    } catch as e {
+        errored := (InStr(e.Message, "simulated network failure") > 0)
+    }
+    if (!errored || !errHttp.aborted)
+        return false
+
+    ; 8. Verify CancelActiveCapture, GetProcessParentMap, and strict process-tree owner validation.
+    global CAPTURE_CANCELLED, CONFIG_DIR, CONFIG_FILE, REG_PATH, TEXT_TRANSLATE_LANG, TextTranslatePopupHwnd
+    oldCapCancel := CAPTURE_CANCELLED
+    CAPTURE_CANCELLED := false
+    CancelActiveCapture()
+    capCancelOk := !!CAPTURE_CANCELLED
+    CAPTURE_CANCELLED := oldCapCancel
+    if !capCancelOk
+        return false
+
+    procParents := GetProcessParentMap()
+    if !procParents.Has(DllCall("GetCurrentProcessId"))
+        return false
+    if IsClipboardOwnerCompatible(0, 100, 1234)
+        return false
+    otherGui := Gui("-Caption +ToolWindow")
+    otherHwnd := otherGui.Hwnd
+    try {
+        if IsClipboardOwnerCompatible(otherHwnd, 999999, 1)
+            return false
+    } finally {
+        try otherGui.Destroy()
+    }
+
+    fakeMap := Map(10, 1, 100, 10, 200, 100, 300, 200, 500, 10, 501, 500, 600, 10, 999, 10)
+    fakeChildPids := Map(500, true)
+    edgePath := "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+    otherDirEdge := "C:\Temp\msedge.exe"
+    webviewPath := "C:\Program Files (x86)\Microsoft\EdgeWebView\Application\msedgewebview2.exe"
+    appFramePath := "C:\Windows\System32\ApplicationFrameHost.exe"
+    uwpChildPath := "C:\Program Files\WindowsApps\Example\WinStore.App.exe"
+    explorerPath := "C:\Windows\explorer.exe"
+    notepadPath := "C:\Windows\System32\notepad.exe"
+    codePath := "C:\Users\dev\AppData\Local\Programs\Microsoft VS Code\Code.exe"
+    pythonPath := "C:\Python312\python.exe"
+    wordPath := "C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE"
+    helperPath := "C:\Tools\helper.exe"
+    otherPath := "C:\Tools\other.exe"
+
+    ; Same PID, UWP direct child, WebView2 descendant (of source or UWP child), same-full-path browser child/parent -> true.
+    ; Generic shell, unrelated sibling, same-name different-dir binary, arbitrary child app, arbitrary ancestor -> false.
+    if (!IsClipboardOwnerRelationshipValid(100, 100, fakeMap, 0, edgePath, edgePath)
+        || !IsClipboardOwnerRelationshipValid(500, 100, fakeMap, fakeChildPids, uwpChildPath, appFramePath)
+        || !IsClipboardOwnerRelationshipValid(300, 100, fakeMap, 0, webviewPath, "C:\Program Files\Microsoft Office\root\Office16\OUTLOOK.EXE")
+        || !IsClipboardOwnerRelationshipValid(501, 100, fakeMap, fakeChildPids, webviewPath, appFramePath)
+        || !IsClipboardOwnerRelationshipValid(200, 100, fakeMap, 0, edgePath, edgePath)
+        || !IsClipboardOwnerRelationshipValid(100, 200, fakeMap, 0, edgePath, edgePath)
+        || IsClipboardOwnerRelationshipValid(200, 100, fakeMap, 0, otherDirEdge, edgePath)
+        || IsClipboardOwnerRelationshipValid(10, 100, fakeMap, 0, explorerPath, explorerPath)
+        || IsClipboardOwnerRelationshipValid(600, 100, fakeMap, 0, notepadPath, notepadPath)
+        || IsClipboardOwnerRelationshipValid(200, 100, fakeMap, 0, pythonPath, codePath)
+        || IsClipboardOwnerRelationshipValid(100, 200, fakeMap, 0, wordPath, helperPath)
+        || IsClipboardOwnerRelationshipValid(999, 100, fakeMap, 0, otherPath, edgePath))
+        return false
+
+    ; 9. Verify real ShowTextTranslationPopup GUI handles rapid consecutive switches, mid-poll preemption
+    ; (delayed timer B resolving after C starts must NEVER abort C), CopyBtn gating, and WinClose.
+    oldDir := CONFIG_DIR
+    oldFile := CONFIG_FILE
+    oldReg := REG_PATH
+    oldTxLang := TEXT_TRANSLATE_LANG
+    oldTxPopup := TextTranslatePopupHwnd
+    tmpDir := A_Temp "\clipocr-tx-popup-" DllCall("GetCurrentProcessId") "-" A_TickCount
+    TriggerLangChangeFn := 0
+    SwitchToCDuringBWait(*) {
+        if IsObject(TriggerLangChangeFn)
+            TriggerLangChangeFn.Call(4, reqC)
+    }
+    reqB := MockWinHttpRequest(1, false, '[[["B-late","hello"]]]', SwitchToCDuringBWait)
+    reqC := MockWinHttpRequest(2, false, '[[["C-ok","hello"]]]')
+    PreemptDuringSend(*) {
+        if IsObject(TriggerLangChangeFn)
+            TriggerLangChangeFn.Call(4, reqPostSend)
+    }
+    reqSendPreempt := MockWinHttpRequest(2, false, '[[["Preempted-send","hello"]]]', 0, PreemptDuringSend)
+    reqPostSend := MockWinHttpRequest(2, false, '[[["PostSend-ok","hello"]]]')
+    reqD := MockWinHttpRequest(999, false, '[[["D-late","hello"]]]')
+    mockQueue := [reqB, reqC, reqSendPreempt, reqPostSend, reqD]
+    mockIdx := 0
+    NextMockHttp() {
+        mockIdx++
+        return mockQueue[Min(mockIdx, mockQueue.Length)]
+    }
+
+    try {
+        DirCreate(tmpDir)
+        CONFIG_DIR := tmpDir
+        CONFIG_FILE := tmpDir "\config.ini"
+        REG_PATH := "HKCU\Software\ClipOCR-Health-Fixture-NoUserSettings"
+        TEXT_TRANSLATE_LANG := "ko"
+
+        ShowTextTranslationPopup("hello", "init", NextMockHttp)
+        popHwnd := TextTranslatePopupHwnd
+        if (!popHwnd || !WinExist("ahk_id " popHwnd))
+            return false
+
+        popGui := GuiFromHwnd(popHwnd)
+        langCtrl := 0, editCtrl := 0, copyCtrl := 0
+        for ctrl in popGui {
+            if (ctrl.Type == "DDL" && !IsObject(langCtrl))
+                langCtrl := ctrl
+            else if (ctrl.Type == "Edit" && !IsObject(editCtrl))
+                editCtrl := ctrl
+            else if (ctrl.Type == "Button" && ctrl.Text == "Copy")
+                copyCtrl := ctrl
+        }
+        if (!IsObject(langCtrl) || !IsObject(editCtrl) || !IsObject(copyCtrl))
+            return false
+
+        langId := DllCall("GetDlgCtrlID", "Ptr", langCtrl.Hwnd, "Int")
+        TriggerLangChange(choiceIdx, expectedReq := 0, expectCopyEnabled := false) {
+            langCtrl.Choose(choiceIdx)
+            Sleep(20)
+            SendMessage(0x0111, (1 << 16) | langId, langCtrl.Hwnd, popHwnd) ; WM_COMMAND CBN_SELCHANGE
+            deadline := DllCall("GetTickCount64", "Int64") + 250
+            loop {
+                Sleep(10)
+                if IsObject(expectedReq) {
+                    if expectedReq.sent
+                        break
+                } else if expectCopyEnabled {
+                    if copyCtrl.Enabled
+                        break
+                } else if (A_Index >= 3) {
+                    break
+                }
+                if (DllCall("GetTickCount64", "Int64") >= deadline)
+                    break
+            }
+        }
+        TriggerLangChangeFn := TriggerLangChange
+
+        ; Switch to B -> B's timer fires, enters WaitForResponse(0) which switches to C mid-poll!
+        ; Stale B timer must abort only reqB (NOT reqC) and must leave Copy disabled until C finishes.
+        TriggerLangChange(3, reqB)
+        if (!reqB.openedAsync || !reqB.sent || copyCtrl.Enabled)
+            return false
+
+        deadline := DllCall("GetTickCount64", "Int64") + 1200
+        while (!copyCtrl.Enabled && DllCall("GetTickCount64", "Int64") < deadline)
+            Sleep(20)
+        if (!reqB.aborted || reqC.aborted || !copyCtrl.Enabled || editCtrl.Value != "C-ok")
+            return false
+
+        ; Preempt DURING Send() of reqSendPreempt -> must abort reqSendPreempt and keep reqPostSend alive
+        TriggerLangChange(2, reqSendPreempt)
+        deadline := DllCall("GetTickCount64", "Int64") + 1200
+        while (!copyCtrl.Enabled && DllCall("GetTickCount64", "Int64") < deadline)
+            Sleep(20)
+        if (!reqSendPreempt.aborted || reqPostSend.aborted || !copyCtrl.Enabled || editCtrl.Value != "PostSend-ok")
+            return false
+
+        ; Switch to ORIGINAL (index 1) -> synchronous reset + Copy enabled
+        TriggerLangChange(1, 0, true)
+        if (!copyCtrl.Enabled || editCtrl.Value != "hello")
+            return false
+
+        ; Switch to D (stays pending), then close popup mid-flight -> D must abort cleanly
+        TriggerLangChange(2, reqD)
+        if (!reqD.sent || copyCtrl.Enabled)
+            return false
+        WinClose("ahk_id " popHwnd)
+        Sleep(40)
+        if (!reqD.aborted || WinExist("ahk_id " popHwnd) || TextTranslatePopupHwnd != 0)
+            return false
+
+        ; 10. Verify TranslateSelectedText blocks foreign clipboard writes AND aborts on Send() preemption.
+        if !CheckSelectedTextClipboardAndPreemptionGuards()
+            return false
+
+        ; 11. Verify live locked clipboard backup/clear/restore + conditional preserve + delayed rendering
+        ; only when explicitly enabled via CLIPOCR_TEST_LIVE_CLIPBOARD=1.
+        if (EnvGet("CLIPOCR_TEST_LIVE_CLIPBOARD") == "1") {
+            if !CheckLockedClipboardAndDelayedRender()
+                return false
+        }
+
+        return true
+    } finally {
+        if (TextTranslatePopupHwnd && WinExist("ahk_id " TextTranslatePopupHwnd))
+            try WinClose("ahk_id " TextTranslatePopupHwnd)
+        CONFIG_DIR := oldDir
+        CONFIG_FILE := oldFile
+        REG_PATH := oldReg
+        TEXT_TRANSLATE_LANG := oldTxLang
+        TextTranslatePopupHwnd := oldTxPopup
+        try {
+            if DirExist(tmpDir)
+                DirDelete(tmpDir, true)
+        }
+    }
+}
+
+CheckSelectedTextClipboardAndPreemptionGuards() {
+    global TRANSLATE_CONSENT, SELECTED_TRANSLATE_STATE, TEXT_TRANSLATE_LANG
+    global CLIPBOARD_OP_IN_PROGRESS, MAIL_SIZE_CHECK_RUNNING
+    oldConsent := TRANSLATE_CONSENT
+    oldTxLang := TEXT_TRANSLATE_LANG
+    oldClipOp := CLIPBOARD_OP_IN_PROGRESS
+    oldMailCheck := MAIL_SIZE_CHECK_RUNNING
+    oldState := {
+        seq: SELECTED_TRANSLATE_STATE.seq,
+        req: SELECTED_TRANSLATE_STATE.req,
+        sourceText: SELECTED_TRANSLATE_STATE.sourceText,
+        copyInProgress: SELECTED_TRANSLATE_STATE.copyInProgress,
+        timerFn: SELECTED_TRANSLATE_STATE.timerFn
+    }
+    try {
+        StopSelectedTextTranslation()
+        TRANSLATE_CONSENT := true
+        TEXT_TRANSLATE_LANG := "ko"
+        SELECTED_TRANSLATE_STATE.copyInProgress := false
+        CLIPBOARD_OP_IN_PROGRESS := false
+        MAIL_SIZE_CHECK_RUNNING := false
+
+        ; 10a. Foreign clipboard change MUST NOT start Google HTTP and MUST NOT overwrite foreign clipboard.
+        foreignHttpCalls := 0
+        foreignRestoreCalls := 0
+        SpyForeignHttp() {
+            foreignHttpCalls++
+            return MockWinHttpRequest(1, false)
+        }
+        FakeBackupAndClear(hwnd, &saved, &seqClear) {
+            saved := { ok: true, data: "" }
+            seqClear := 10
+            return { ok: true, reason: "ok" }
+        }
+        FakeRestoreForeign(saved, expectedSeq) {
+            foreignRestoreCalls++
+            return "restored"
+        }
+        foreignOps := {
+            getSourceHwnd: (*) => 12345,
+            backupAndClear: FakeBackupAndClear,
+            waitCopy: (*) => true,
+            readLocked: (*) => { ok: false, foreign: true, lockFailed: false, reason: "foreign_owner", text: "secret-foreign", seq: 99 },
+            restoreLocked: FakeRestoreForeign
+        }
+        TranslateSelectedText(false, SpyForeignHttp, foreignOps)
+        ToolTip()
+        if (foreignHttpCalls != 0 || foreignRestoreCalls != 0)
+            return false
+
+        ; 10b. Compatible non-text copy (e.g. Explorer file copy) updates restore baseline to post-copy seq (30).
+        nonTextRestoreSeq := 0
+        nonTextHttpCalls := 0
+        SpyNonTextHttp() {
+            nonTextHttpCalls++
+            return MockWinHttpRequest(1, false)
+        }
+        CaptureNonTextRestore(saved, expectedSeq) {
+            nonTextRestoreSeq := expectedSeq
+            return "restored"
+        }
+        nonTextOps := {
+            getSourceHwnd: (*) => 12345,
+            backupAndClear: FakeBackupAndClear,
+            waitCopy: (*) => false,
+            readLocked: (*) => { ok: false, foreign: false, lockFailed: false, reason: "no_text", text: "", seq: 30 },
+            restoreLocked: CaptureNonTextRestore
+        }
+        TranslateSelectedText(false, SpyNonTextHttp, nonTextOps)
+        ToolTip()
+        if (nonTextHttpCalls != 0 || nonTextRestoreSeq != 30)
+            return false
+
+        ; 10c. Read lock failure MUST keep original seqAfterClear (10), never unverified seq (99).
+        lockFailRestoreSeq := 0
+        CaptureLockFailRestore(saved, expectedSeq) {
+            lockFailRestoreSeq := expectedSeq
+            return "changed"
+        }
+        lockFailOps := {
+            getSourceHwnd: (*) => 12345,
+            backupAndClear: FakeBackupAndClear,
+            waitCopy: (*) => true,
+            readLocked: (*) => { ok: false, foreign: false, lockFailed: true, reason: "lock_failed", text: "", seq: 99 },
+            restoreLocked: CaptureLockFailRestore
+        }
+        TranslateSelectedText(false, SpyNonTextHttp, lockFailOps)
+        ToolTip()
+        if (nonTextHttpCalls != 0 || lockFailRestoreSeq != 10)
+            return false
+
+        ; 10d. Preemption DURING Send() must abort old request and must NOT overwrite newer state.
+        preemptRestoreSeq := 0
+        CapturePreemptRestore(saved, expectedSeq) {
+            preemptRestoreSeq := expectedSeq
+            return "restored"
+        }
+        validOps := {
+            getSourceHwnd: (*) => 12345,
+            backupAndClear: FakeBackupAndClear,
+            waitCopy: (*) => true,
+            readLocked: (*) => { ok: true, foreign: false, lockFailed: false, reason: "ok", text: "hello", seq: 20 },
+            restoreLocked: CapturePreemptRestore
+        }
+        preemptedHttp := MockWinHttpRequest(2, false, '[[["안녕","hello"]]]', 0, (*) => (SELECTED_TRANSLATE_STATE.seq += 1))
+        TranslateSelectedText(false, () => preemptedHttp, validOps)
+        ToolTip()
+        if (!preemptedHttp.sent || !preemptedHttp.aborted || preemptRestoreSeq != 20
+            || IsObject(SELECTED_TRANSLATE_STATE.req) || SELECTED_TRANSLATE_STATE.timerFn != 0)
+            return false
+
+        ; 10e. Shared CLIPBOARD_OP_IN_PROGRESS and MAIL_SIZE_CHECK_RUNNING guards must block TranslateSelectedText cleanly.
+        guardCalls := 0
+        GuardSpy(*) {
+            guardCalls += 1
+            return 12345
+        }
+        CLIPBOARD_OP_IN_PROGRESS := true
+        try {
+            TranslateSelectedText(false, SpyNonTextHttp, { getSourceHwnd: GuardSpy })
+        } finally {
+            CLIPBOARD_OP_IN_PROGRESS := false
+        }
+        if (guardCalls != 0)
+            return false
+
+        MAIL_SIZE_CHECK_RUNNING := true
+        try {
+            TranslateSelectedText(false, SpyNonTextHttp, { getSourceHwnd: GuardSpy })
+        } finally {
+            MAIL_SIZE_CHECK_RUNNING := false
+        }
+        if (guardCalls != 0)
+            return false
+
+        ; 10f. Process path helpers and non-UWP child PID isolation.
+        if (GetExeBaseName("C:\Program Files\Example\App.EXE") != "app.exe"
+            || GetExeBaseName("helper.exe") != "helper.exe")
+            return false
+        selfPath := GetProcessImagePath(DllCall("GetCurrentProcessId"))
+        if (selfPath == "" || SubStr(StrLower(selfPath), -4) != ".exe")
+            return false
+        nonUwpGui := Gui("-Caption +ToolWindow")
+        nonUwpGui.Add("Text", , "child")
+        try {
+            nonUwpPids := GetDirectUwpChildWindowPids(nonUwpGui.Hwnd, selfPath)
+            if (nonUwpPids.Count != 0)
+                return false
+        } finally {
+            try nonUwpGui.Destroy()
+        }
+
+        return true
+    } finally {
+        StopSelectedTextTranslation()
+        ToolTip()
+        TRANSLATE_CONSENT := oldConsent
+        TEXT_TRANSLATE_LANG := oldTxLang
+        CLIPBOARD_OP_IN_PROGRESS := oldClipOp
+        MAIL_SIZE_CHECK_RUNNING := oldMailCheck
+        SELECTED_TRANSLATE_STATE.seq := oldState.seq
+        SELECTED_TRANSLATE_STATE.req := oldState.req
+        SELECTED_TRANSLATE_STATE.sourceText := oldState.sourceText
+        SELECTED_TRANSLATE_STATE.copyInProgress := oldState.copyInProgress
+        SELECTED_TRANSLATE_STATE.timerFn := oldState.timerFn
+    }
+}
+
+SetBitmapToClipboardIfUnchangedForTest(pBitmap, expectedSeq, &outSeq := 0) {
+    outSeq := 0
+    hDib := 0
+    hPng := 0
+    clipOpened := false
+    emptied := false
+    prevCritical := 0
+    criticalEntered := false
+    try {
+        dibBuf := BuildDibClipboardBuffer(pBitmap)
+        if !IsObject(dibBuf)
+            return false
+        hDib := AllocClipboardGlobalFromBuffer(dibBuf)
+        if !hDib
+            return false
+
+        pngFmt := 0
+        pngBuf := EncodeBitmapToPngBuffer(pBitmap)
+        if IsObject(pngBuf) {
+            pngFmt := DllCall("RegisterClipboardFormatW", "WStr", "PNG", "UInt")
+            if pngFmt
+                hPng := AllocClipboardGlobalFromBuffer(pngBuf)
+        }
+
+        prevCritical := Critical("On")
+        criticalEntered := true
+        clipOpened := OpenClipboardWithRetry()
+        if (!clipOpened || DllCall("GetClipboardSequenceNumber", "UInt") != expectedSeq)
+            return false
+        if !DllCall("EmptyClipboard", "Int")
+            return false
+        emptied := true
+        if (hPng && pngFmt && DllCall("SetClipboardData", "UInt", pngFmt, "Ptr", hPng, "Ptr"))
+            hPng := 0
+        if !DllCall("SetClipboardData", "UInt", 8, "Ptr", hDib, "Ptr")
+            return false
+        hDib := 0
+        outSeq := CloseClipboardAndCaptureOwnedSeq(&clipOpened)
+        return outSeq != 0
+    } finally {
+        if (emptied && clipOpened && outSeq == 0)
+            outSeq := CloseClipboardAndCaptureOwnedSeq(&clipOpened)
+        if clipOpened
+            try DllCall("CloseClipboard")
+        if criticalEntered
+            Critical(prevCritical)
+        if hPng
+            try DllCall("GlobalFree", "Ptr", hPng)
+        if hDib
+            try DllCall("GlobalFree", "Ptr", hDib)
+    }
+}
+
+WriteClipboardTextLockedForTest(text, expectedSeq, &outSeq := 0) {
+    outSeq := 0
+    prevCritical := Critical("On")
+    clipOpened := false
+    emptied := false
+    try {
+        clipOpened := OpenClipboardWithRetry()
+        if (!clipOpened || DllCall("GetClipboardSequenceNumber", "UInt") != expectedSeq)
+            return false
+        if !DllCall("EmptyClipboard", "Int")
+            return false
+        emptied := true
+        bytes := (StrLen(text) + 1) * 2
+        hMem := DllCall("GlobalAlloc", "UInt", 0x0042, "UPtr", bytes, "Ptr")
+        if !hMem
+            return false
+        pMem := DllCall("GlobalLock", "Ptr", hMem, "Ptr")
+        if !pMem {
+            try DllCall("GlobalFree", "Ptr", hMem)
+            return false
+        }
+        StrPut(text, pMem, "UTF-16")
+        DllCall("GlobalUnlock", "Ptr", hMem)
+        if !DllCall("SetClipboardData", "UInt", 13, "Ptr", hMem, "Ptr") {
+            try DllCall("GlobalFree", "Ptr", hMem)
+            return false
+        }
+        outSeq := CloseClipboardAndCaptureOwnedSeq(&clipOpened)
+        return outSeq != 0
+    } finally {
+        if (emptied && clipOpened && outSeq == 0)
+            outSeq := CloseClipboardAndCaptureOwnedSeq(&clipOpened)
+        if clipOpened
+            try DllCall("CloseClipboard")
+        Critical(prevCritical)
+    }
+}
+
+WriteExplicitTextAndLocaleLockedForTest(unicodeTxt, ansiTxt, localeLcid, expectedSeq, &outSeq := 0) {
+    outSeq := 0
+    prevCritical := Critical("On")
+    clipOpened := false
+    emptied := false
+    try {
+        clipOpened := OpenClipboardWithRetry()
+        if (!clipOpened || DllCall("GetClipboardSequenceNumber", "UInt") != expectedSeq)
+            return false
+        if !DllCall("EmptyClipboard", "Int")
+            return false
+        emptied := true
+
+        uBytes := (StrLen(unicodeTxt) + 1) * 2
+        hUni := DllCall("GlobalAlloc", "UInt", 0x0042, "UPtr", uBytes, "Ptr")
+        if !hUni
+            return false
+        pUni := DllCall("GlobalLock", "Ptr", hUni, "Ptr")
+        if !pUni {
+            try DllCall("GlobalFree", "Ptr", hUni)
+            return false
+        }
+        StrPut(unicodeTxt, pUni, "UTF-16")
+        DllCall("GlobalUnlock", "Ptr", hUni)
+        if !DllCall("SetClipboardData", "UInt", 13, "Ptr", hUni, "Ptr") {
+            try DllCall("GlobalFree", "Ptr", hUni)
+            return false
+        }
+
+        aBytes := StrPut(ansiTxt, "CP0")
+        hAnsi := DllCall("GlobalAlloc", "UInt", 0x0042, "UPtr", aBytes, "Ptr")
+        if !hAnsi
+            return false
+        pAnsi := DllCall("GlobalLock", "Ptr", hAnsi, "Ptr")
+        if !pAnsi {
+            try DllCall("GlobalFree", "Ptr", hAnsi)
+            return false
+        }
+        StrPut(ansiTxt, pAnsi, "CP0")
+        DllCall("GlobalUnlock", "Ptr", hAnsi)
+        if !DllCall("SetClipboardData", "UInt", 1, "Ptr", hAnsi, "Ptr") {
+            try DllCall("GlobalFree", "Ptr", hAnsi)
+            return false
+        }
+
+        hLoc := DllCall("GlobalAlloc", "UInt", 0x0042, "UPtr", 4, "Ptr")
+        if !hLoc
+            return false
+        pLoc := DllCall("GlobalLock", "Ptr", hLoc, "Ptr")
+        if !pLoc {
+            try DllCall("GlobalFree", "Ptr", hLoc)
+            return false
+        }
+        NumPut("UInt", localeLcid, pLoc, 0)
+        DllCall("GlobalUnlock", "Ptr", hLoc)
+        if !DllCall("SetClipboardData", "UInt", 16, "Ptr", hLoc, "Ptr") {
+            try DllCall("GlobalFree", "Ptr", hLoc)
+            return false
+        }
+
+        outSeq := CloseClipboardAndCaptureOwnedSeq(&clipOpened)
+        return outSeq != 0
+    } finally {
+        if (emptied && clipOpened && outSeq == 0)
+            outSeq := CloseClipboardAndCaptureOwnedSeq(&clipOpened)
+        if clipOpened
+            try DllCall("CloseClipboard")
+        Critical(prevCritical)
+    }
+}
+
+VerifyExplicitTextAndLocaleLockedForTest(expectedUnicode, expectedAnsi, expectedLocale) {
+    clipOpened := false
+    try {
+        clipOpened := OpenClipboardWithRetry()
+        if !clipOpened
+            return false
+
+        hUni := DllCall("User32\GetClipboardData", "UInt", 13, "Ptr")
+        hAnsi := DllCall("User32\GetClipboardData", "UInt", 1, "Ptr")
+        hLoc := DllCall("User32\GetClipboardData", "UInt", 16, "Ptr")
+        if (!hUni || !hAnsi || !hLoc)
+            return false
+
+        pUni := DllCall("Kernel32\GlobalLock", "Ptr", hUni, "Ptr")
+        if !pUni
+            return false
+        try {
+            if (StrGet(pUni, "UTF-16") != expectedUnicode)
+                return false
+        } finally {
+            DllCall("Kernel32\GlobalUnlock", "Ptr", hUni)
+        }
+
+        pAnsi := DllCall("Kernel32\GlobalLock", "Ptr", hAnsi, "Ptr")
+        if !pAnsi
+            return false
+        try {
+            if (StrGet(pAnsi, "CP0") != expectedAnsi)
+                return false
+        } finally {
+            DllCall("Kernel32\GlobalUnlock", "Ptr", hAnsi)
+        }
+
+        pLoc := DllCall("Kernel32\GlobalLock", "Ptr", hLoc, "Ptr")
+        if !pLoc
+            return false
+        try {
+            if (NumGet(pLoc, 0, "UInt") != expectedLocale)
+                return false
+        } finally {
+            DllCall("Kernel32\GlobalUnlock", "Ptr", hLoc)
+        }
+
+        return true
+    } finally {
+        if clipOpened
+            try DllCall("CloseClipboard")
+    }
+}
+
+WritePrivateFormatLockedForTest(fmt, val, expectedSeq, &outSeq := 0) {
+    outSeq := 0
+    prevCritical := Critical("On")
+    clipOpened := false
+    emptied := false
+    try {
+        clipOpened := OpenClipboardWithRetry()
+        if (!clipOpened || DllCall("GetClipboardSequenceNumber", "UInt") != expectedSeq)
+            return false
+        if !DllCall("EmptyClipboard", "Int")
+            return false
+        emptied := true
+        hMem := DllCall("GlobalAlloc", "UInt", 0x0042, "UPtr", 4, "Ptr")
+        if !hMem
+            return false
+        pMem := DllCall("GlobalLock", "Ptr", hMem, "Ptr")
+        if !pMem {
+            try DllCall("GlobalFree", "Ptr", hMem)
+            return false
+        }
+        NumPut("UInt", val, pMem, 0)
+        DllCall("GlobalUnlock", "Ptr", hMem)
+        if !DllCall("SetClipboardData", "UInt", fmt, "Ptr", hMem, "Ptr") {
+            try DllCall("GlobalFree", "Ptr", hMem)
+            return false
+        }
+        outSeq := CloseClipboardAndCaptureOwnedSeq(&clipOpened)
+        return outSeq != 0
+    } finally {
+        if (emptied && clipOpened && outSeq == 0)
+            outSeq := CloseClipboardAndCaptureOwnedSeq(&clipOpened)
+        if clipOpened
+            try DllCall("CloseClipboard")
+        Critical(prevCritical)
+    }
+}
+
+WriteOfficeGdiFormatsLockedForTest(expectedSeq, &outSeq := 0) {
+    outSeq := 0
+    hEmfDC := 0, hEmf := 0, hMfDC := 0, hMf := 0, hMfpMem := 0, hPal := 0
+    clipOpened := false
+    emptied := false
+    prevCritical := Critical("On")
+    try {
+        hEmfDC := DllCall("Gdi32\CreateEnhMetaFileW", "Ptr", 0, "Ptr", 0, "Ptr", 0, "Ptr", 0, "Ptr")
+        if !hEmfDC
+            return false
+        DllCall("Gdi32\Rectangle", "Ptr", hEmfDC, "Int", 0, "Int", 0, "Int", 10, "Int", 10)
+        hEmf := DllCall("Gdi32\CloseEnhMetaFile", "Ptr", hEmfDC, "Ptr")
+        hEmfDC := 0
+        if !hEmf
+            return false
+
+        hMfDC := DllCall("Gdi32\CreateMetaFileW", "Ptr", 0, "Ptr")
+        if !hMfDC
+            return false
+        DllCall("Gdi32\Rectangle", "Ptr", hMfDC, "Int", 0, "Int", 0, "Int", 10, "Int", 10)
+        hMf := DllCall("Gdi32\CloseMetaFile", "Ptr", hMfDC, "Ptr")
+        hMfDC := 0
+        if !hMf
+            return false
+
+        mfpSize := (A_PtrSize == 8) ? 24 : 16
+        hMfpMem := DllCall("GlobalAlloc", "UInt", 0x0042, "UPtr", mfpSize, "Ptr")
+        if !hMfpMem
+            return false
+        pMfpMem := DllCall("GlobalLock", "Ptr", hMfpMem, "Ptr")
+        if !pMfpMem
+            return false
+        NumPut("Int", 8, pMfpMem, 0)
+        NumPut("Int", 100, pMfpMem, 4)
+        NumPut("Int", 100, pMfpMem, 8)
+        NumPut("Ptr", hMf, pMfpMem, A_PtrSize == 8 ? 16 : 12)
+        DllCall("GlobalUnlock", "Ptr", hMfpMem)
+
+        logPal := Buffer(12, 0)
+        NumPut("UShort", 0x0300, logPal, 0)
+        NumPut("UShort", 2, logPal, 2)
+        NumPut("UChar", 0x11, logPal, 4), NumPut("UChar", 0x22, logPal, 5), NumPut("UChar", 0x33, logPal, 6)
+        NumPut("UChar", 0x44, logPal, 8), NumPut("UChar", 0x55, logPal, 9), NumPut("UChar", 0x66, logPal, 10)
+        hPal := DllCall("Gdi32\CreatePalette", "Ptr", logPal.Ptr, "Ptr")
+        if !hPal
+            return false
+
+        clipOpened := OpenClipboardWithRetry()
+        if (!clipOpened || DllCall("GetClipboardSequenceNumber", "UInt") != expectedSeq)
+            return false
+        if !DllCall("EmptyClipboard", "Int")
+            return false
+        emptied := true
+        if !DllCall("SetClipboardData", "UInt", 14, "Ptr", hEmf, "Ptr")
+            return false
+        hEmf := 0
+        if !DllCall("SetClipboardData", "UInt", 3, "Ptr", hMfpMem, "Ptr")
+            return false
+        hMfpMem := 0
+        hMf := 0
+        if !DllCall("SetClipboardData", "UInt", 9, "Ptr", hPal, "Ptr")
+            return false
+        hPal := 0
+
+        outSeq := CloseClipboardAndCaptureOwnedSeq(&clipOpened)
+        return outSeq != 0
+    } finally {
+        if (emptied && clipOpened && outSeq == 0)
+            outSeq := CloseClipboardAndCaptureOwnedSeq(&clipOpened)
+        if clipOpened
+            try DllCall("CloseClipboard")
+        Critical(prevCritical)
+        if hEmfDC
+            try {
+                tmpEmf := DllCall("Gdi32\CloseEnhMetaFile", "Ptr", hEmfDC, "Ptr")
+                if tmpEmf
+                    DllCall("Gdi32\DeleteEnhMetaFile", "Ptr", tmpEmf)
+            }
+        if hMfDC
+            try {
+                tmpMf := DllCall("Gdi32\CloseMetaFile", "Ptr", hMfDC, "Ptr")
+                if tmpMf
+                    DllCall("Gdi32\DeleteMetaFile", "Ptr", tmpMf)
+            }
+        if hEmf
+            try DllCall("Gdi32\DeleteEnhMetaFile", "Ptr", hEmf)
+        if hMfpMem
+            try DllCall("GlobalFree", "Ptr", hMfpMem)
+        if hMf
+            try DllCall("Gdi32\DeleteMetaFile", "Ptr", hMf)
+        if hPal
+            try DllCall("Gdi32\DeleteObject", "Ptr", hPal)
+    }
+}
+
+VerifyOfficeGdiFormatsLockedForTest() {
+    clipOpened := false
+    try {
+        clipOpened := OpenClipboardWithRetry()
+        if !clipOpened
+            return false
+        hEmf := DllCall("User32\GetClipboardData", "UInt", 14, "Ptr")
+        hMfp := DllCall("User32\GetClipboardData", "UInt", 3, "Ptr")
+        hPal := DllCall("User32\GetClipboardData", "UInt", 9, "Ptr")
+        if (!hEmf || !hMfp || !hPal)
+            return false
+
+        emfBits := DllCall("Gdi32\GetEnhMetaFileBits", "Ptr", hEmf, "UInt", 0, "Ptr", 0, "UInt")
+        if !emfBits
+            return false
+
+        pMfp := DllCall("Kernel32\GlobalLock", "Ptr", hMfp, "Ptr")
+        if !pMfp
+            return false
+        hMf := 0
+        try hMf := NumGet(pMfp, A_PtrSize == 8 ? 16 : 12, "Ptr")
+        finally DllCall("Kernel32\GlobalUnlock", "Ptr", hMfp)
+        if (!hMf || !DllCall("Gdi32\GetMetaFileBitsEx", "Ptr", hMf, "UInt", 0, "Ptr", 0, "UInt"))
+            return false
+
+        palOut := Buffer(8, 0)
+        gotPal := DllCall("Gdi32\GetPaletteEntries", "Ptr", hPal, "UInt", 0, "UInt", 2, "Ptr", palOut.Ptr, "UInt")
+        if (gotPal != 2)
+            return false
+        if (NumGet(palOut, 0, "UChar") != 0x11 || NumGet(palOut, 1, "UChar") != 0x22 || NumGet(palOut, 2, "UChar") != 0x33
+            || NumGet(palOut, 4, "UChar") != 0x44 || NumGet(palOut, 5, "UChar") != 0x55 || NumGet(palOut, 6, "UChar") != 0x66)
+            return false
+        return true
+    } finally {
+        if clipOpened
+            try DllCall("CloseClipboard")
+    }
+}
+
+WriteDistinctBitmapAndDibLockedForTest(expectedSeq, &outSeq := 0) {
+    outSeq := 0
+    hScreenDC := 0, hRedBmp := 0, hBlueDib := 0
+    clipOpened := false
+    emptied := false
+    prevCritical := Critical("On")
+    try {
+        hScreenDC := DllCall("User32\GetDC", "Ptr", 0, "Ptr")
+        if !hScreenDC
+            return false
+
+        bmi := Buffer(40, 0)
+        NumPut("UInt", 40, bmi, 0)
+        NumPut("Int", 4, bmi, 4)
+        NumPut("Int", 4, bmi, 8)
+        NumPut("UShort", 1, bmi, 12)
+        NumPut("UShort", 32, bmi, 14)
+        NumPut("UInt", 0, bmi, 16)
+        NumPut("UInt", 64, bmi, 20)
+
+        pRedBits := 0
+        hRedBmp := DllCall("Gdi32\CreateDIBSection", "Ptr", hScreenDC, "Ptr", bmi.Ptr, "UInt", 0, "Ptr*", &pRedBits, "Ptr", 0, "UInt", 0, "Ptr")
+        if (!hRedBmp || !pRedBits)
+            return false
+        loop 16
+            NumPut("UInt", 0x80FF0000 + (A_Index - 1) * 0x00000100, pRedBits, (A_Index - 1) * 4)
+        DllCall("Gdi32\GdiFlush")
+
+        dibSize := 40 + 64
+        hBlueDib := DllCall("GlobalAlloc", "UInt", 0x0042, "UPtr", dibSize, "Ptr")
+        if !hBlueDib
+            return false
+        pBlue := DllCall("GlobalLock", "Ptr", hBlueDib, "Ptr")
+        if !pBlue
+            return false
+        try {
+            DllCall("Kernel32\RtlMoveMemory", "Ptr", pBlue, "Ptr", bmi.Ptr, "UPtr", 40)
+            loop 16
+                NumPut("UInt", 0xCC0000FF + (A_Index - 1) * 0x00000100, pBlue, 40 + (A_Index - 1) * 4)
+        } finally {
+            DllCall("Kernel32\GlobalUnlock", "Ptr", hBlueDib)
+        }
+
+        clipOpened := OpenClipboardWithRetry()
+        if (!clipOpened || DllCall("GetClipboardSequenceNumber", "UInt") != expectedSeq)
+            return false
+        if !DllCall("EmptyClipboard", "Int")
+            return false
+        emptied := true
+        if !DllCall("SetClipboardData", "UInt", 2, "Ptr", hRedBmp, "Ptr")
+            return false
+        hRedBmp := 0
+        if !DllCall("SetClipboardData", "UInt", 8, "Ptr", hBlueDib, "Ptr")
+            return false
+        hBlueDib := 0
+
+        outSeq := CloseClipboardAndCaptureOwnedSeq(&clipOpened)
+        return outSeq != 0
+    } finally {
+        if (emptied && clipOpened && outSeq == 0)
+            outSeq := CloseClipboardAndCaptureOwnedSeq(&clipOpened)
+        if clipOpened
+            try DllCall("CloseClipboard")
+        Critical(prevCritical)
+        if hRedBmp
+            try DllCall("Gdi32\DeleteObject", "Ptr", hRedBmp)
+        if hBlueDib
+            try DllCall("GlobalFree", "Ptr", hBlueDib)
+        if hScreenDC
+            try DllCall("User32\ReleaseDC", "Ptr", 0, "Ptr", hScreenDC)
+    }
+}
+
+VerifyDistinctBitmapAndDibLockedForTest() {
+    hScreenDC := 0, hMemDC := 0
+    clipOpened := false
+    try {
+        clipOpened := OpenClipboardWithRetry()
+        if !clipOpened
+            return false
+        hBmp := DllCall("User32\GetClipboardData", "UInt", 2, "Ptr")
+        hDib := DllCall("User32\GetClipboardData", "UInt", 8, "Ptr")
+        if (!hBmp || !hDib)
+            return false
+
+        bm := Buffer(A_PtrSize == 8 ? 32 : 24, 0)
+        if (DllCall("Gdi32\GetObjectW", "Ptr", hBmp, "Int", bm.Size, "Ptr", bm.Ptr, "Int") <= 0)
+            return false
+        if (NumGet(bm, 4, "Int") != 4 || NumGet(bm, 8, "Int") != 4)
+            return false
+        ; The restored CF_BITMAP must be a device bitmap, not a DIB section: a DIB section's pixels
+        ; live in the restoring process, so other apps cannot paste it after that process exits.
+        if (NumGet(bm, A_PtrSize == 8 ? 24 : 20, "Ptr") != 0)
+            return false
+
+        hScreenDC := DllCall("User32\GetDC", "Ptr", 0, "Ptr")
+        hMemDC := DllCall("Gdi32\CreateCompatibleDC", "Ptr", hScreenDC, "Ptr")
+        if (!hScreenDC || !hMemDC)
+            return false
+        bmiOut := Buffer(40, 0)
+        NumPut("UInt", 40, bmiOut, 0), NumPut("Int", 4, bmiOut, 4), NumPut("Int", 4, bmiOut, 8)
+        NumPut("UShort", 1, bmiOut, 12), NumPut("UShort", 32, bmiOut, 14)
+        pxOut := Buffer(64, 0)
+        if !DllCall("Gdi32\GetDIBits", "Ptr", hMemDC, "Ptr", hBmp, "UInt", 0, "UInt", 4, "Ptr", pxOut.Ptr, "Ptr", bmiOut.Ptr, "UInt", 0, "Int")
+            return false
+        loop 16 {
+            if ((NumGet(pxOut, (A_Index - 1) * 4, "UInt") & 0xFFFFFF) != ((0x80FF0000 + (A_Index - 1) * 0x00000100) & 0xFFFFFF))
+                return false
+        }
+
+        if (DllCall("Kernel32\GlobalSize", "Ptr", hDib, "UPtr") < 104)
+            return false
+        pDib := DllCall("Kernel32\GlobalLock", "Ptr", hDib, "Ptr")
+        if !pDib
+            return false
+        try {
+            if (NumGet(pDib, 0, "UInt") != 40 || NumGet(pDib, 4, "Int") != 4
+                || NumGet(pDib, 8, "Int") != 4 || NumGet(pDib, 14, "UShort") != 32)
+                return false
+            loop 16 {
+                if (NumGet(pDib, 40 + (A_Index - 1) * 4, "UInt") != (0xCC0000FF + (A_Index - 1) * 0x00000100))
+                    return false
+            }
+        } finally {
+            DllCall("Kernel32\GlobalUnlock", "Ptr", hDib)
+        }
+        return true
+    } finally {
+        if hMemDC
+            try DllCall("Gdi32\DeleteDC", "Ptr", hMemDC)
+        if hScreenDC
+            try DllCall("User32\ReleaseDC", "Ptr", 0, "Ptr", hScreenDC)
+        if clipOpened
+            try DllCall("CloseClipboard")
+    }
+}
+
+CheckLockedClipboardAndDelayedRender() {
+    userClipSaved := { ok: false, data: "" }
+    userClipRestored := false
+    lastTestSeq := 0
+    clrUser := BackupAndClearClipboardLocked(0, &userClipSaved, &lastTestSeq, false)
+    if (!clrUser.ok || !userClipSaved.ok || !lastTestSeq)
+        return false
+    token := 0, bmp := 0, g := 0, brush := 0
+    childPid := 0
+    bakImg := { ok: false, data: "" }
+    bak2 := { ok: false, data: "" }
+    bakVerb := { ok: false, data: "" }
+    bakGdi := { ok: false, data: "" }
+    bakDistinct := { ok: false, data: "" }
+    childScript := A_Temp "\clipocr_hc_delay_" DllCall("GetCurrentProcessId") ".ahk"
+    readyFile := A_Temp "\clipocr_hc_delay_ready_" DllCall("GetCurrentProcessId") ".txt"
+    try {
+        ; 11a. PNG + CF_DIB roundtrip through BackupAndClearClipboardLocked -> RestoreClipboardIfUnchanged.
+        token := Gdip_Startup()
+        bmp := Gdip_CreateBitmap(16, 16)
+        g := Gdip_GraphicsFromImage(bmp)
+        brush := Gdip_BrushCreateSolid(0xFF1E88E5)
+        Gdip_FillRectangle(g, brush, 0, 0, 16, 16)
+        nextSeq := 0
+        okStep := SetBitmapToClipboardIfUnchangedForTest(bmp, lastTestSeq, &nextSeq)
+        if nextSeq
+            lastTestSeq := nextSeq
+        if !okStep
+            return false
+
+        pngFmt := DllCall("RegisterClipboardFormatW", "WStr", "PNG", "UInt")
+        if (!DllCall("IsClipboardFormatAvailable", "UInt", 8) || (pngFmt && !DllCall("IsClipboardFormatAvailable", "UInt", pngFmt)))
+            return false
+
+        seqAfterClear := 0
+        clrRes := BackupAndClearClipboardLocked(0, &bakImg, &seqAfterClear, false, lastTestSeq)
+        if seqAfterClear
+            lastTestSeq := seqAfterClear
+        if (!clrRes.ok || seqAfterClear == 0 || DllCall("IsClipboardFormatAvailable", "UInt", 8))
+            return false
+
+        nextSeq := 0
+        restRes := RestoreClipboardIfUnchanged(bakImg, seqAfterClear, &nextSeq)
+        if nextSeq
+            lastTestSeq := nextSeq
+        if (restRes != "restored" || !nextSeq)
+            return false
+        DisposeClipboardBackup(bakImg)
+        if (!DllCall("IsClipboardFormatAvailable", "UInt", 8) || (pngFmt && !DllCall("IsClipboardFormatAvailable", "UInt", pngFmt)))
+            return false
+
+        ; 11b. Conditional restore must NOT overwrite user's newer clipboard copy and must leave outSeq=0.
+        nextSeq := 0
+        okStep := WriteClipboardTextLockedForTest("before_copy", lastTestSeq, &nextSeq)
+        if nextSeq
+            lastTestSeq := nextSeq
+        if !okStep
+            return false
+        seq2 := 0
+        clr2 := BackupAndClearClipboardLocked(0, &bak2, &seq2, false, lastTestSeq)
+        if seq2
+            lastTestSeq := seq2
+        if !clr2.ok
+            return false
+        nextSeq := 0
+        okStep := WriteClipboardTextLockedForTest("user_newer_copy", lastTestSeq, &nextSeq)
+        if nextSeq
+            lastTestSeq := nextSeq
+        if !okStep
+            return false
+        changedSeq := 999999
+        if (RestoreClipboardIfUnchanged(bak2, seq2, &changedSeq) != "changed" || changedSeq != 0 || A_Clipboard != "user_newer_copy")
+            return false
+        DisposeClipboardBackup(bak2)
+
+        ; 11c. RestoreClipboardIfUnchanged must report "partial" when a supported format succeeds
+        ; alongside a skipped unsupported format (private format 0x200).
+        okEntryBuf := Buffer(6, 0)
+        StrPut("ok", okEntryBuf.Ptr, "UTF-16")
+        dummyPrivBuf := Buffer(4, 0)
+        NumPut("UInt", 0x12345678, dummyPrivBuf, 0)
+        partialBak := { ok: true, entries: [ { fmt: 13, kind: "hglobal", data: okEntryBuf }, { fmt: 0x200, kind: "hglobal", data: dummyPrivBuf } ] }
+        nextSeq := 0
+        restRes := RestoreClipboardIfUnchanged(partialBak, lastTestSeq, &nextSeq)
+        if nextSeq
+            lastTestSeq := nextSeq
+        if (restRes != "partial" || !nextSeq || A_Clipboard != "ok" || DllCall("IsClipboardFormatAvailable", "UInt", 0x200))
+            return false
+
+        ; 11d. Explicit CF_TEXT + CF_UNICODETEXT + CF_LOCALE must roundtrip verbatim without Windows re-synthesis.
+        nextSeq := 0
+        okStep := WriteExplicitTextAndLocaleLockedForTest("Hello", "CustomAnsi", 0x00000412, lastTestSeq, &nextSeq)
+        if nextSeq
+            lastTestSeq := nextSeq
+        if !okStep
+            return false
+        seqVerbClear := 0
+        clrVerb := BackupAndClearClipboardLocked(0, &bakVerb, &seqVerbClear, false, lastTestSeq)
+        if seqVerbClear
+            lastTestSeq := seqVerbClear
+        if (!clrVerb.ok || !seqVerbClear)
+            return false
+        nextSeq := 0
+        restRes := RestoreClipboardIfUnchanged(bakVerb, seqVerbClear, &nextSeq)
+        if nextSeq
+            lastTestSeq := nextSeq
+        if (restRes != "restored" || !nextSeq)
+            return false
+        DisposeClipboardBackup(bakVerb)
+        if !VerifyExplicitTextAndLocaleLockedForTest("Hello", "CustomAnsi", 0x00000412)
+            return false
+
+        ; 11e. Unsupported format (private format 0x200) must refuse before EmptyClipboard without wiping clipboard.
+        nextSeq := 0
+        okStep := WritePrivateFormatLockedForTest(0x200, 0xCAFEBABE, lastTestSeq, &nextSeq)
+        if nextSeq
+            lastTestSeq := nextSeq
+        if !okStep
+            return false
+        badBak := { ok: false, data: "" }, badSeq := 0
+        badRes := BackupAndClearClipboardLocked(0, &badBak, &badSeq, false, lastTestSeq)
+        if (badRes.ok || badRes.reason != "incomplete_backup" || !DllCall("IsClipboardFormatAvailable", "UInt", 0x200))
+            return false
+
+        ; 11f. Office/Paint GDI formats (CF_ENHMETAFILE=14, CF_METAFILEPICT=3, CF_PALETTE=9) must roundtrip cleanly.
+        nextSeq := 0
+        okStep := WriteOfficeGdiFormatsLockedForTest(lastTestSeq, &nextSeq)
+        if nextSeq
+            lastTestSeq := nextSeq
+        if !okStep
+            return false
+        seqGdiClear := 0
+        clrGdi := BackupAndClearClipboardLocked(0, &bakGdi, &seqGdiClear, false, lastTestSeq)
+        if seqGdiClear
+            lastTestSeq := seqGdiClear
+        if (!clrGdi.ok || !seqGdiClear)
+            return false
+        nextSeq := 0
+        restRes := RestoreClipboardIfUnchanged(bakGdi, seqGdiClear, &nextSeq)
+        if nextSeq
+            lastTestSeq := nextSeq
+        if (restRes != "restored" || !nextSeq)
+            return false
+        DisposeClipboardBackup(bakGdi)
+        if !VerifyOfficeGdiFormatsLockedForTest()
+            return false
+
+        ; 11g. Distinct CF_BITMAP (2, red DIBSection) + CF_DIB (8, blue) must both be preserved verbatim across all 16 pixels.
+        nextSeq := 0
+        okStep := WriteDistinctBitmapAndDibLockedForTest(lastTestSeq, &nextSeq)
+        if nextSeq
+            lastTestSeq := nextSeq
+        if !okStep
+            return false
+        seqDistClear := 0
+        clrDist := BackupAndClearClipboardLocked(0, &bakDistinct, &seqDistClear, false, lastTestSeq)
+        if seqDistClear
+            lastTestSeq := seqDistClear
+        if (!clrDist.ok || !seqDistClear)
+            return false
+        nextSeq := 0
+        restRes := RestoreClipboardIfUnchanged(bakDistinct, seqDistClear, &nextSeq)
+        if nextSeq
+            lastTestSeq := nextSeq
+        if (restRes != "restored" || !nextSeq)
+            return false
+        DisposeClipboardBackup(bakDistinct)
+        if !VerifyDistinctBitmapAndDibLockedForTest()
+            return false
+
+        ; 11h. Real delayed-rendering process test when running uncompiled via AutoHotkey64.exe.
+        if (!A_IsCompiled && A_AhkPath != "" && FileExist(A_AhkPath)) {
+            if FileExist(readyFile)
+                FileDelete(readyFile)
+            if FileExist(childScript)
+                FileDelete(childScript)
+
+            seqBeforeChild := lastTestSeq
+            childCode := "#Requires AutoHotkey v2.0`n"
+            childCode .= "expectedSeq := " lastTestSeq "`n"
+            childCode .= "g := Gui()`n"
+            childCode .= "g.Show('x-32000 y-32000 w1 h1 Hide')`n"
+            childCode .= "OnMessage(0x0305, RenderClip)`n"
+            childCode .= "RenderClip(wParam, lParam, msg, hwnd) {`n"
+            childCode .= "    if (wParam != 13)`n"
+            childCode .= "        return 0`n"
+            childCode .= "    txt := 'Delayed안녕'`n"
+            childCode .= "    bytes := (StrLen(txt) + 1) * 2`n"
+            childCode .= "    hMem := DllCall('GlobalAlloc', 'UInt', 0x0042, 'UPtr', bytes, 'Ptr')`n"
+            childCode .= "    pMem := DllCall('GlobalLock', 'Ptr', hMem, 'Ptr')`n"
+            childCode .= "    StrPut(txt, pMem, 'UTF-16')`n"
+            childCode .= "    DllCall('GlobalUnlock', 'Ptr', hMem)`n"
+            childCode .= "    DllCall('SetClipboardData', 'UInt', 13, 'Ptr', hMem)`n"
+            childCode .= "    return 0`n"
+            childCode .= "}`n"
+            childCode .= "if !DllCall('OpenClipboard', 'Ptr', g.Hwnd, 'Int')`n"
+            childCode .= "    ExitApp(2)`n"
+            childCode .= "if (DllCall('GetClipboardSequenceNumber', 'UInt') != expectedSeq) {`n"
+            childCode .= "    DllCall('CloseClipboard')`n"
+            childCode .= "    ExitApp(3)`n"
+            childCode .= "}`n"
+            childCode .= "DllCall('EmptyClipboard')`n"
+            childCode .= "DllCall('SetClipboardData', 'UInt', 13, 'Ptr', 0)`n"
+            childCode .= "DllCall('CloseClipboard')`n"
+            childCode .= "FileAppend(g.Hwnd '|' DllCall('GetCurrentProcessId'), '" readyFile "', 'UTF-8')`n"
+            childCode .= "SetTimer(() => ExitApp(0), -4000)`n"
+            FileAppend(childCode, childScript, "UTF-8")
+
+            Run('"' A_AhkPath '" "' childScript '"', , "Hide", &childPid)
+            waitEnd := DllCall("GetTickCount64", "Int64") + 2500
+            while (!FileExist(readyFile) && DllCall("GetTickCount64", "Int64") < waitEnd)
+                Sleep(20)
+            if !FileExist(readyFile)
+                return false
+
+            parts := StrSplit(Trim(FileRead(readyFile, "UTF-8"), "`r`n "), "|")
+            if (parts.Length < 2)
+                return false
+            childHwnd := Integer(parts[1])
+
+            readRes := ReadClipboardTextLocked(childHwnd, childPid, seqBeforeChild, false)
+            ; A foreign owner means someone else (e.g. the user) copied meanwhile: never adopt that
+            ; sequence, so the final cleanup cannot overwrite the newer copy.
+            if readRes.foreign
+                return false
+            if (readRes.ok && readRes.seq != 0)
+                lastTestSeq := readRes.seq
+            if (!readRes.ok || readRes.text != "Delayed안녕")
+                return false
+        }
+
+        ; Restoring the user's original clipboard is part of the verdict (also when 11h is skipped).
+        finalRestRes := RestoreUserClipboardForTest(userClipSaved, lastTestSeq, [childPid])
+        if (finalRestRes != "restored")
+            return false
+        userClipRestored := true
+        return true
+    } finally {
+        ; Restore while the delayed-render child is still alive so its ownership can be recognized.
+        if (!userClipRestored && IsObject(userClipSaved) && userClipSaved.ok && lastTestSeq != 0)
+            try RestoreUserClipboardForTest(userClipSaved, lastTestSeq, [childPid])
+        if childPid
+            try ProcessClose(childPid)
+        try {
+            if FileExist(readyFile)
+                FileDelete(readyFile)
+        }
+        try {
+            if FileExist(childScript)
+                FileDelete(childScript)
+        }
+        if brush
+            try Gdip_DeleteBrush(brush)
+        if g
+            try Gdip_DeleteGraphics(g)
+        if bmp
+            try Gdip_DisposeImage(bmp)
+        if token
+            try Gdip_Shutdown(token)
+        DisposeClipboardBackup(bakImg)
+        DisposeClipboardBackup(bak2)
+        DisposeClipboardBackup(bakVerb)
+        DisposeClipboardBackup(bakGdi)
+        DisposeClipboardBackup(bakDistinct)
+        DisposeClipboardBackup(userClipSaved)
+    }
+}
+
+; Restores the user's clipboard after a live test. If the sequence moved since the last recorded
+; write (e.g. a reopen to capture the owned sequence failed because another app was reading),
+; the backup is still restored when the clipboard owner is this health check or its child process.
+; A clipboard owned by anyone else is left untouched.
+RestoreUserClipboardForTest(clipBackup, expectedSeq, ownPids := "") {
+    if (!IsObject(clipBackup) || !clipBackup.ok)
+        return "failed"
+    firstRes := RestoreClipboardIfUnchanged(clipBackup, expectedSeq)
+    if (firstRes != "changed")
+        return firstRes
+
+    ownedSeq := 0
+    prevCritical := Critical("On")
+    clipOpened := false
+    try {
+        clipOpened := OpenClipboardWithRetry()
+        if !clipOpened
+            return "changed"
+        ownerHwnd := DllCall("User32\GetClipboardOwner", "Ptr")
+        if !ownerHwnd
+            return "changed"
+        ownerPid := 0
+        DllCall("User32\GetWindowThreadProcessId", "Ptr", ownerHwnd, "UInt*", &ownerPid)
+        isOurs := (ownerHwnd == A_ScriptHwnd) || (ownerPid == DllCall("GetCurrentProcessId", "UInt"))
+        if (!isOurs && IsObject(ownPids)) {
+            for _, ownPid in ownPids {
+                if (ownPid && ownerPid == ownPid)
+                    isOurs := true
+            }
+        }
+        if !isOurs
+            return "changed"
+        ownedSeq := DllCall("GetClipboardSequenceNumber", "UInt")
+    } finally {
+        if clipOpened
+            try DllCall("CloseClipboard")
+        Critical(prevCritical)
+    }
+    return RestoreClipboardIfUnchanged(clipBackup, ownedSeq)
 }
 
 ; Writes this run's verdict to %TEMP%\ClipOCR-Pro\health-check.log and echoes failures to stdout.
