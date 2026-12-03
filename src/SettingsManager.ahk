@@ -17,6 +17,10 @@ GetSettingSection(key) {
             return "Translation"
         case "OcrEngine", "OcrLanguages":
             return "OCR"
+        case "AnnotSyncColor", "AnnotCommonColor", "AnnotBoxColor", "AnnotArrowColor",
+            "AnnotNumberBgColor", "AnnotTextColor", "AnnotLineWidth", "AnnotNumberPinRadius",
+            "AnnotTextFontSize", "AnnotTextBold":
+            return "Annotation"
         case "MigratedFromRegistry":
             return "System"
         default:

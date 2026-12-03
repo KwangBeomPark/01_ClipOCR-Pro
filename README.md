@@ -15,7 +15,7 @@ In routine administration, finance, and operations work, team members frequently
 ## Core Features
 
 - **📸 Screen Area Capture**: Capture any selected area with a hotkey and keep it as a floating always-on-top reference window.
-- **🖍️ Quick Annotation**: Mark captured images with red boxes, highlights, arrows, numbered pins, text notes, and mosaic masking for sensitive information.
+- **🖍️ Quick Annotation**: Mark captured images with customizable outline boxes, highlights, arrows, numbered pins, text notes, and mosaic masking for sensitive information.
 - **🌐 Selected Text Translation**: Translate selected text using the configured translation workflow.
 - **🖼️ Image Translation Workflow**: Send captured images to Google Image Translation when needed for email attachments, scanned documents, and overseas evidence.
 - **🔤 Local OCR**: Extract text from a floating capture without uploading the image. Auto mode uses offline local RapidOCR PP-OCRv5 (when installed) for Korean, Windows OCR for Polish/English/other languages and fallback, optional portable Tesseract, and lets you switch OCR languages inside the result popup.
@@ -70,7 +70,7 @@ Release signing selects the code-signing certificate from the Windows certificat
 </p>
 
 ✔ **Capture Window**: Capture a selected screen area and keep it as an always-on-top floating image.  
-✔ **Annotation**: Add red boxes, highlights, arrows, numbered pins, text notes, and mosaic masking to captured images.  
+✔ **Annotation**: Add customizable outline boxes, highlights, arrows, numbered pins, text notes, and mosaic masking to captured images.  
 ✔ **Translation**: Translate selected text or use image translation workflows when working with foreign-language documents.  
 ✔ **Copy / Save / Resize**: Copy, save, resize, or reuse captured images based on app settings.  
 ✔ **Window Management**: Minimize, restore, align, resize, or close floating capture windows using shortcuts.
@@ -94,7 +94,7 @@ Release signing selects the code-signing certificate from the Windows certificat
 | `Ctrl + 1` through `Ctrl + 7` on floating window | Set width from 400 to 1600 px and immediately copy the current image |
 | `Ctrl + S` on floating window | Save a JPG or PNG to the configured folder using the current width, format, and quality settings |
 | Right-click → `Image Quality & Size` | Choose PNG or a JPG 90/80/70 preset and remember the last selection across restarts |
-| `Shift + Drag`, `Ctrl + Drag`, `Alt + Drag`, `Ctrl + Z` on floating window | Red box, yellow highlight, green highlight, undo |
+| `Shift + Drag`, `Ctrl + Drag`, `Alt + Drag`, `Shift + Alt + Drag`, `Ctrl + Alt + Click`, `Shift + Ctrl + Click`, `Ctrl + Z` on floating window | Box outline, yellow highlight, green highlight, arrow, auto-incrementing number pin, text markup, undo (customize colors, line width, pin size, and text size in Settings → `Edit Tools`) |
 | Right-click menu → Arrow / Number Pin / Mosaic | Draw a directional arrow, stamp auto-incrementing numbered pins, or pixelate an area to mask sensitive information |
 | `Ctrl + ↑`, `Ctrl + ↓`, `Ctrl + ←`, `Ctrl + Esc` on floating window | Minimize, restore original size, align left, close all |
 

@@ -7,7 +7,7 @@
 ; so --health-check and --ocr-file never terminate a running tray instance.
 #SingleInstance Off
 ;@Ahk2Exe-SetMainIcon ..\assets\ClipOCR-Pro.ico
-;@Ahk2Exe-SetVersion 1.7.3.0
+;@Ahk2Exe-SetVersion 1.7.4.0
 ; CLI modes exit before any window or hotkey exists and must never show a dialog: this runs before
 ; the includes and globals so an error anywhere in startup ends the process with a FAIL line.
 global CLI_MODE := (A_Args.Length > 0 && (A_Args[1] == "--health-check" || A_Args[1] == "--ocr-file")) ? A_Args[1] : ""
@@ -21,7 +21,7 @@ if (CLI_MODE != "")
 
 ; ── App metadata ──
 global APP_NAME := "ClipOCR-Pro"
-global APP_VERSION := "1.7.3"
+global APP_VERSION := "1.7.4"
 global APP_ICON_PATH := A_IsCompiled ? A_ScriptFullPath : A_ScriptDir "\..\assets\ClipOCR-Pro.ico"
 global APP_SOURCE_ICON_PATH := A_ScriptDir "\..\assets\ClipOCR-Pro.ico"
 global GITHUB_RELEASES_URL := "https://github.com/KwangBeomPark/01_ClipOCR-Pro/releases"
@@ -31,6 +31,16 @@ global GITHUB_LATEST_RELEASE_API := "https://api.github.com/repos/KwangBeomPark/
 global TEXT_TRANSLATE_FONT_SIZE_MIN := 8
 global TEXT_TRANSLATE_FONT_SIZE_MAX := 18
 global TEXT_TRANSLATE_FONT_SIZE_DEFAULT := 10
+global ANNOTATION_COLOR_DEFAULT := "FF0000"
+global ANNOTATION_LINE_WIDTH_MIN := 1
+global ANNOTATION_LINE_WIDTH_MAX := 10
+global ANNOTATION_LINE_WIDTH_DEFAULT := 3
+global ANNOTATION_PIN_RADIUS_MIN := 10
+global ANNOTATION_PIN_RADIUS_MAX := 30
+global ANNOTATION_PIN_RADIUS_DEFAULT := 15
+global ANNOTATION_TEXT_SIZE_MIN := 8
+global ANNOTATION_TEXT_SIZE_MAX := 48
+global ANNOTATION_TEXT_SIZE_DEFAULT := 14
 
 ; ── Global asset paths and initialization ──
 ; Keep app-owned temp files in a dedicated subfolder instead of the shared Temp root.
@@ -43,6 +53,16 @@ global REG_PATH := "HKCU\Software\ScreenClipTool"
 global TEXT_TRANSLATE_MAX_CHARS := 5000 ; Safe maximum length for Google Text Translation GET requests
 global TEXT_TRANSLATE_LANG := "ko"
 global TEXT_TRANSLATE_FONT_SIZE := TEXT_TRANSLATE_FONT_SIZE_DEFAULT
+global ANNOTATION_SYNC_COLOR := true
+global ANNOTATION_COMMON_COLOR := ANNOTATION_COLOR_DEFAULT
+global ANNOTATION_BOX_COLOR := ANNOTATION_COLOR_DEFAULT
+global ANNOTATION_ARROW_COLOR := ANNOTATION_COLOR_DEFAULT
+global ANNOTATION_NUMBER_BG_COLOR := ANNOTATION_COLOR_DEFAULT
+global ANNOTATION_TEXT_COLOR := ANNOTATION_COLOR_DEFAULT
+global ANNOTATION_BORDER_WIDTH := ANNOTATION_LINE_WIDTH_DEFAULT ; Box & arrow line width (px)
+global ANNOTATION_NUMBER_PIN_RADIUS := ANNOTATION_PIN_RADIUS_DEFAULT
+global ANNOTATION_TEXT_FONT_SIZE := ANNOTATION_TEXT_SIZE_DEFAULT
+global ANNOTATION_TEXT_BOLD := true
 global MANUAL_LANG := GetDefaultUILang() ; Also used as the general UI language for core tooltips
 global TRANSLATE_CONSENT := false ; One-time consent before sending data to external translation services
 global TextTranslatePopupHwnd := 0
@@ -264,7 +284,6 @@ global MINI_SIZE := 80          ; Minimized window size (px)
 global MINI_OPACITY := 128      ; Minimized opacity (0-255)
 global WINDOW_BORDER_WIDTH := 1 ; Floating capture window border width (px)
 global WINDOW_BORDER_COLOR := "000000" ; Floating capture window border color (RGB hex)
-global ANNOTATION_BORDER_WIDTH := 3 ; Red annotation rectangle width (px)
 global UNDO_MAX := 5            ; Maximum undo steps
 global MAIL_COPY_TIMEOUT_SECONDS := 3
 global MAIL_SUBJECT_ALLOWANCE_BYTES := 8 * 1024
@@ -365,6 +384,8 @@ if TryReadLocalSetting("TranslateConsent", &savedConsent)
     TRANSLATE_CONSENT := (Trim(String(savedConsent)) == "1")
 else
     TRANSLATE_CONSENT := false
+
+LoadAnnotationSettings()
 
 
 localSaveFound := TryReadLocalSetting("SaveFolder", &localSaveFolder)
@@ -511,11 +532,11 @@ ClipMenu.Add("🔤 1. Extract Text (Local OCR)", ExtractTextFromRightClickedClip
 ClipMenu.Add("🌐 2. Google Translate (Image)", ImgTransMenu)
 ClipMenu.Add() ; Separator
 
-ClipMenu.Add("🟥 3. Red Box (Shift+Drag)", MenuHandler)
+ClipMenu.Add("▢ 3. Box Outline (Shift+Drag)", MenuHandler)
 ClipMenu.Add("🟨 4. Yellow Highlight (Ctrl+Drag)", MenuHandler)
 ClipMenu.Add("🟩 5. Green Highlight (Alt+Drag)", MenuHandler)
-ClipMenu.Add("➡️ 6. Arrow (Drag)", MenuHandler)
-ClipMenu.Add("🔢 7. Number Pin (Click)", MenuHandler)
+ClipMenu.Add("➡️ 6. Arrow (Shift+Alt+Drag)", MenuHandler)
+ClipMenu.Add("🔢 7. Number Pin (Ctrl+Alt+Click)", MenuHandler)
 ClipMenu.Add("🌫️ 8. Mosaic (Drag)", MenuHandler)
 ClipMenu.Add("✍️ 9. Text Markup (Shift+Ctrl+Click)", MenuHandler)
 ClipMenu.Add("↩️ 10. Undo Draw (Ctrl+Z)", MenuHandler)
@@ -559,6 +580,8 @@ ToolTip(UIText("startup_ready", Map("app", APP_NAME, "hotkey", GetTextTranslateH
 SetTimer(() => ToolTip(), -4000)
 
 SetTimer(TrackLastTextSourceWindow, 250)
+; Ensure the keyboard hook is active so physical LCtrl/RAlt queries ignore synthetic AltGr LCtrl.
+InstallKeybdHook()
 ApplyCaptureHotkey()
 ApplyTextTranslateHotkey()
 
@@ -3126,6 +3149,73 @@ UpdateTrayTip() {
     A_IconTip := APP_NAME . (cnt > 0 ? " (" cnt " clip" (cnt > 1 ? "s" : "") ")" : "")
 }
 
+KeyboardLayoutHasAltGr(hkl := 0) {
+    static layoutCache := Map()
+    static probeVks := [0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39,
+        0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D,
+        0x4E, 0x4F, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A,
+        0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xC0, 0xDB, 0xDC, 0xDD, 0xDE, 0xE2]
+    if !hkl
+        hkl := DllCall("User32\GetKeyboardLayout", "UInt", 0, "Ptr")
+    if !hkl
+        return false
+    if layoutCache.Has(hkl)
+        return layoutCache[hkl]
+
+    ks := Buffer(256, 0)
+    NumPut("UChar", 0x80, ks, 0x11) ; VK_CONTROL
+    NumPut("UChar", 0x80, ks, 0x12) ; VK_MENU
+    outBuf := Buffer(16, 0)
+    hasAltGr := false
+    for _, vk in probeVks {
+        sc := DllCall("User32\MapVirtualKeyExW", "UInt", vk, "UInt", 0, "Ptr", hkl, "UInt")
+        ; Flag 4 preserves dead-key state while checking whether Ctrl+Alt produces any character on this layout.
+        rc := DllCall("User32\ToUnicodeEx", "UInt", vk, "UInt", sc, "Ptr", ks.Ptr, "Ptr", outBuf.Ptr, "Int", 8, "UInt", 4, "Ptr", hkl, "Int")
+        if (rc != 0) {
+            hasAltGr := true
+            break
+        }
+    }
+    layoutCache[hkl] := hasAltGr
+    return hasAltGr
+}
+
+GetActiveKeyboardLayoutHasAltGr() {
+    fgHwnd := WinExist("A")
+    fgTid := fgHwnd ? DllCall("User32\GetWindowThreadProcessId", "Ptr", fgHwnd, "UInt*", 0, "UInt") : 0
+    hkl := fgTid ? DllCall("User32\GetKeyboardLayout", "UInt", fgTid, "Ptr") : 0
+    if !hkl
+        hkl := DllCall("User32\GetKeyboardLayout", "UInt", 0, "Ptr")
+    return KeyboardLayoutHasAltGr(hkl)
+}
+
+ResolveClipModifierAnnotationMode(lShift, rShift, lCtrl, rCtrl, lAlt, rAlt, layoutHasAltGr := false) {
+    shiftDown := !!(lShift || rShift)
+    altDown := !!(lAlt || rAlt)
+    ; On layouts with an AltGr key (e.g. UK/Polish/German), pressing AltGr alone makes Windows
+    ; synthesize LCtrl + RAlt (recorded by AutoHotkey's hook too). Filter that synthetic LCtrl
+    ; only when the active keyboard layout actually defines AltGr; on US/Korean layouts, LCtrl+RAlt
+    ; remains an explicit Ctrl+Alt chord.
+    isAltGrSyntheticCtrl := !!(layoutHasAltGr && rAlt && !lAlt && !rCtrl)
+    ctrlDown := !!(lCtrl || rCtrl) && !isAltGrSyntheticCtrl
+
+    if (shiftDown && ctrlDown && altDown)
+        return ""
+    if (shiftDown && ctrlDown)
+        return "Text"
+    if (shiftDown && altDown)
+        return "Arrow"
+    if (ctrlDown && altDown)
+        return "Number"
+    if shiftDown
+        return "Red"
+    if ctrlDown
+        return "Yellow"
+    if altDown
+        return "Green"
+    return ""
+}
+
 WM_LBUTTONDOWN(wParam, lParam, msg, hwnd) {
     global ANNOTATION_MODE, ANNOTATION_TARGET_HWND
     if !ClipWins.Has(hwnd)
@@ -3146,16 +3236,18 @@ WM_LBUTTONDOWN(wParam, lParam, msg, hwnd) {
         return
     }
 
-    ; --- Drawing modes (Shift: red box, Ctrl: yellow highlight, Alt: green highlight, Shift+Ctrl: text markup) ---
-    if GetKeyState("Shift", "P") || GetKeyState("Ctrl", "P") || GetKeyState("Alt", "P") {
-        if GetKeyState("Shift", "P") && GetKeyState("Ctrl", "P")
-            SCW_ApplyAnnotation(hwnd, "Text")
-        else if GetKeyState("Shift", "P")
-            SCW_ApplyAnnotation(hwnd, "Red")
-        else if GetKeyState("Ctrl", "P") {
-            SCW_ApplyAnnotation(hwnd, "Yellow")
-        } else if GetKeyState("Alt", "P")
-            SCW_ApplyAnnotation(hwnd, "Green")
+    ; --- Drawing modes (Shift: box outline, Ctrl: yellow, Alt: green, Shift+Ctrl: text, Shift+Alt: arrow, Ctrl+Alt: number pin) ---
+    lShift := GetKeyState("LShift", "P")
+    rShift := GetKeyState("RShift", "P")
+    lCtrl := GetKeyState("LCtrl", "P")
+    rCtrl := GetKeyState("RCtrl", "P")
+    lAlt := GetKeyState("LAlt", "P")
+    rAlt := GetKeyState("RAlt", "P")
+    if (lShift || rShift || lCtrl || rCtrl || lAlt || rAlt) {
+        layoutHasAltGr := (rAlt && lCtrl && !lAlt && !rCtrl) ? GetActiveKeyboardLayoutHasAltGr() : false
+        modMode := ResolveClipModifierAnnotationMode(lShift, rShift, lCtrl, rCtrl, lAlt, rAlt, layoutHasAltGr)
+        if (modMode != "")
+            SCW_ApplyAnnotation(hwnd, modMode)
         return
     }
     isDoubleClick := (msg == 0x0203) || (hwnd == LastClickHwnd && A_TickCount - LastClickTime < DllCall(
@@ -3346,7 +3438,7 @@ SCW_ApplyAnnotation(hwnd, mode) {
         pos := GetPopupPositionNearMouse(320, 130)
 
         ; Prompt for text annotation
-        ib := InputBox("Enter the text to display on the image:`n(The text will be printed in red at the clicked location)", "Add Text Annotation", "X" pos.x " Y" pos.y " w320 h130")
+        ib := InputBox("Enter the text to display on the image:`n(The text will be placed at the clicked location)", "Add Text Annotation", "X" pos.x " Y" pos.y " w320 h130")
         if (ib.Result != "OK" || ib.Value == "")
             return
         textVal := ib.Value
@@ -3357,7 +3449,7 @@ SCW_ApplyAnnotation(hwnd, mode) {
         MouseGetPos(&clickX, &clickY)
     }
     else if (mode == "Red")
-        rect := DrawRectPreview("Red")
+        rect := DrawRectPreview(GetEffectiveAnnotationColor("Box"))
     else if (mode == "Yellow")
         rect := DrawRectPreview("Yellow", false)
     else if (mode == "Green")
@@ -3365,7 +3457,7 @@ SCW_ApplyAnnotation(hwnd, mode) {
     else if (mode == "Mosaic")
         rect := DrawRectPreview("Gray")
     else if (mode == "Arrow")
-        vec := DrawVectorPreview("Red")
+        vec := DrawVectorPreview(GetEffectiveAnnotationColor("Arrow"))
     else
         return
 
@@ -3414,6 +3506,8 @@ SCW_ApplyAnnotation(hwnd, mode) {
         pt2 := MapScreenPointToBitmap(vec.x2, vec.y2, picX, picY, picW, picH, winInfo.w, winInfo.h)
         ax1 := pt1.x, ay1 := pt1.y
         ax2 := pt2.x, ay2 := pt2.y
+        if (Sqrt((ax2 - ax1) ** 2 + (ay2 - ay1) ** 2) < 4)
+            return
     }
 
     workBitmap := 0, pGraphics := 0, pPen := 0, pBrush := 0
@@ -3439,11 +3533,14 @@ SCW_ApplyAnnotation(hwnd, mode) {
             throw Error("Could not prepare drawing surface")
 
         if (mode == "Text") {
-            status := Gdip_TextToGraphics(pGraphics, textVal, "x" rectX " y" rectY " cFFFF0000 s14 Bold", "Arial", Max(1, winInfo.w - rectX), Max(1, winInfo.h - rectY))
-            if (status != 0)
-                throw Error("Gdip_TextToGraphics failed with status " status)
+            textColorHex := GetEffectiveAnnotationColor("Text")
+            textSize := NormalizeAnnotationTextSize(ANNOTATION_TEXT_FONT_SIZE)
+            DrawTextAnnotation(pGraphics, textVal, rectX, rectY, Max(1, winInfo.w - rectX), Max(1, winInfo.h - rectY),
+                textColorHex, textSize, ANNOTATION_TEXT_BOLD)
         } else if (mode == "Red") {
-            pPen := Gdip_CreatePen("0xFFFF0000", ANNOTATION_BORDER_WIDTH)
+            boxColorHex := GetEffectiveAnnotationColor("Box")
+            lineW := NormalizeAnnotationLineWidth(ANNOTATION_BORDER_WIDTH)
+            pPen := Gdip_CreatePen(HexColorToArgb(boxColorHex), lineW)
             if !pPen
                 throw Error("Could not create pen")
             status := Gdip_DrawRectangle(pGraphics, pPen, rectX, rectY, rectW, rectH)
@@ -3464,19 +3561,9 @@ SCW_ApplyAnnotation(hwnd, mode) {
             if (status != 0)
                 throw Error("Gdip_FillRectangle failed with status " status)
         } else if (mode == "Number") {
-            radius := 15
-            fontSize := 13
-            pBrush := Gdip_BrushCreateSolid("0xFFFF0000")
-            if !pBrush
-                throw Error("Could not create brush")
-            Gdip_SetSmoothingMode(pGraphics, 4)
-            status := Gdip_FillEllipse(pGraphics, pBrush, rectX - radius, rectY - radius, radius * 2, radius * 2)
-            Gdip_SetSmoothingMode(pGraphics, 0)
-            if (status != 0)
-                throw Error("Gdip_FillEllipse failed with status " status)
-            status := Gdip_TextToGraphics(pGraphics, String(seq), "x" (rectX - radius) " y" (rectY - radius) " cFFFFFFFF s" fontSize " Bold Center vCenter", "Arial", radius * 2, radius * 2)
-            if (status != 0)
-                throw Error("Gdip_TextToGraphics failed with status " status)
+            pinBgHex := GetEffectiveAnnotationColor("Number")
+            pinRadius := NormalizeAnnotationPinRadius(ANNOTATION_NUMBER_PIN_RADIUS)
+            DrawNumberPinAnnotation(pGraphics, rectX, rectY, seq, pinBgHex, pinRadius)
         } else if (mode == "Mosaic") {
             ; Clamp the region to the image bounds before pixelating.
             rx := Max(0, rectX)
@@ -3487,28 +3574,9 @@ SCW_ApplyAnnotation(hwnd, mode) {
             rh := rBottom - ry
             ApplyMosaicRegion(pGraphics, workBitmap, rx, ry, rw, rh)
         } else if (mode == "Arrow") {
-            pPen := Gdip_CreatePen("0xFFFF0000", ANNOTATION_BORDER_WIDTH)
-            if !pPen
-                throw Error("Could not create pen")
-            status := Gdip_DrawLine(pGraphics, pPen, ax1, ay1, ax2, ay2)
-            if (status != 0)
-                throw Error("Gdip_DrawLine failed with status " status)
-            ; Arrowhead: two short lines drawn back from the tip.
-            adx := ax2 - ax1, ady := ay2 - ay1
-            alen := Sqrt(adx * adx + ady * ady)
-            if (alen > 0) {
-                ux := adx / alen, uy := ady / alen
-                headLen := Max(12, ANNOTATION_BORDER_WIDTH * 5)
-                headW := headLen * 0.6
-                bx := ax2 - ux * headLen, by := ay2 - uy * headLen
-                perpX := -uy, perpY := ux
-                status := Gdip_DrawLine(pGraphics, pPen, ax2, ay2, bx + perpX * headW, by + perpY * headW)
-                if (status != 0)
-                    throw Error("Gdip_DrawLine failed with status " status)
-                status := Gdip_DrawLine(pGraphics, pPen, ax2, ay2, bx - perpX * headW, by - perpY * headW)
-                if (status != 0)
-                    throw Error("Gdip_DrawLine failed with status " status)
-            }
+            arrowColorHex := GetEffectiveAnnotationColor("Arrow")
+            lineW := NormalizeAnnotationLineWidth(ANNOTATION_BORDER_WIDTH)
+            DrawArrowAnnotation(pGraphics, ax1, ay1, ax2, ay2, arrowColorHex, lineW)
         }
 
         Gdip_DeleteGraphics(pGraphics), pGraphics := 0
@@ -4721,7 +4789,7 @@ MenuHandler(ItemName, ItemPos, MyMenu) {
 
     pBitmap := ClipWins[RightClickedHwnd].pBitmap
 
-    if InStr(ItemName, "Red Box") {
+    if (InStr(ItemName, "Box Outline") || InStr(ItemName, "Red Box")) {
         StartAnnotationMode("Red")
     }
     else if InStr(ItemName, "Yellow Highlight") {
@@ -4981,6 +5049,503 @@ SetClipBorderWidth(width, updateWindows := true) {
     if updateWindows
         UpdateAllClipWinBorders()
     return true
+}
+
+; ── Edit Tools (Annotation Style) helpers, drawing & persistence ──
+NormalizeHexColor(value, fallback := "FF0000") {
+    cleaned := StrUpper(RegExReplace(Trim(String(value)), "^#"))
+    if RegExMatch(cleaned, "^[0-9A-F]{6}$")
+        return cleaned
+    fb := StrUpper(RegExReplace(Trim(String(fallback)), "^#"))
+    return RegExMatch(fb, "^[0-9A-F]{6}$") ? fb : "FF0000"
+}
+
+HexColorToArgb(hexColor, alphaHex := "FF") {
+    alpha := StrUpper(Trim(String(alphaHex)))
+    if !RegExMatch(alpha, "^[0-9A-F]{2}$")
+        alpha := "FF"
+    return Integer("0x" alpha NormalizeHexColor(hexColor))
+}
+
+HexColorToColorRef(hexColor) {
+    h := NormalizeHexColor(hexColor)
+    r := Integer("0x" SubStr(h, 1, 2))
+    g := Integer("0x" SubStr(h, 3, 2))
+    b := Integer("0x" SubStr(h, 5, 2))
+    return (b << 16) | (g << 8) | r
+}
+
+ColorRefToHexColor(colorRef) {
+    val := Integer(colorRef)
+    r := val & 0xFF
+    g := (val >> 8) & 0xFF
+    b := (val >> 16) & 0xFF
+    return Format("{:02X}{:02X}{:02X}", r, g, b)
+}
+
+GetWcagRelativeLuminance(hexColor) {
+    h := NormalizeHexColor(hexColor)
+    sR := Integer("0x" SubStr(h, 1, 2)) / 255.0
+    sG := Integer("0x" SubStr(h, 3, 2)) / 255.0
+    sB := Integer("0x" SubStr(h, 5, 2)) / 255.0
+    linR := (sR <= 0.04045) ? (sR / 12.92) : (((sR + 0.055) / 1.055) ** 2.4)
+    linG := (sG <= 0.04045) ? (sG / 12.92) : (((sG + 0.055) / 1.055) ** 2.4)
+    linB := (sB <= 0.04045) ? (sB / 12.92) : (((sB + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * linR + 0.7152 * linG + 0.0722 * linB
+}
+
+GetWcagContrastRatio(hex1, hex2) {
+    l1 := GetWcagRelativeLuminance(hex1)
+    l2 := GetWcagRelativeLuminance(hex2)
+    hi := Max(l1, l2)
+    lo := Min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
+}
+
+GetContrastTextHexColor(bgHex) {
+    ; Keep crisp white digits when contrast meets WCAG AA large/bold text (>= 3.0:1, e.g. Red/Blue/Green/Purple/Black);
+    ; otherwise pick whichever of dark (#111111) or white (#FFFFFF) gives higher WCAG contrast (e.g. Orange -> #111111 6.69:1).
+    whiteRatio := GetWcagContrastRatio(bgHex, "FFFFFF")
+    if (whiteRatio >= 3.0)
+        return "FFFFFF"
+    darkRatio := GetWcagContrastRatio(bgHex, "111111")
+    return (darkRatio >= whiteRatio) ? "111111" : "FFFFFF"
+}
+
+GetAnnotationColorPresets() {
+    return [
+        { label: "Red (#FF0000)", color: "FF0000" },
+        { label: "Orange (#FF6D00)", color: "FF6D00" },
+        { label: "Blue (#1E88E5)", color: "1E88E5" },
+        { label: "Green (#2E7D32)", color: "2E7D32" },
+        { label: "Purple (#8E24AA)", color: "8E24AA" },
+        { label: "Yellow (#FFEB3B)", color: "FFEB3B" },
+        { label: "Black (#111111)", color: "111111" },
+        { label: "White (#FFFFFF)", color: "FFFFFF" }
+    ]
+}
+
+GetAnnotationColorPresetLabels(currentHex := "") {
+    labels := []
+    presets := GetAnnotationColorPresets()
+    found := false
+    norm := (currentHex != "") ? NormalizeHexColor(currentHex) : ""
+    for _, opt in presets {
+        labels.Push(opt.label)
+        if (norm != "" && opt.color == norm)
+            found := true
+    }
+    if (norm != "" && !found)
+        labels.Push("Custom (#" norm ")")
+    return labels
+}
+
+GetAnnotationColorIndex(hexColor) {
+    norm := NormalizeHexColor(hexColor)
+    presets := GetAnnotationColorPresets()
+    for idx, opt in presets {
+        if (opt.color == norm)
+            return idx
+    }
+    return presets.Length + 1
+}
+
+GetAnnotationColorFromLabel(label, fallback := "FF0000") {
+    if RegExMatch(String(label), "#([0-9A-Fa-f]{6})", &m)
+        return NormalizeHexColor(m[1], fallback)
+    return NormalizeHexColor(fallback)
+}
+
+IsValidAnnotationLineWidth(value) {
+    global ANNOTATION_LINE_WIDTH_MIN, ANNOTATION_LINE_WIDTH_MAX
+    trimmed := Trim(String(value))
+    if !RegExMatch(trimmed, "^\d+$")
+        return false
+    w := Integer(trimmed)
+    return (w >= ANNOTATION_LINE_WIDTH_MIN && w <= ANNOTATION_LINE_WIDTH_MAX)
+}
+
+NormalizeAnnotationLineWidth(value) {
+    global ANNOTATION_LINE_WIDTH_DEFAULT
+    return IsValidAnnotationLineWidth(value) ? Integer(Trim(String(value))) : ANNOTATION_LINE_WIDTH_DEFAULT
+}
+
+IsValidAnnotationPinRadius(value) {
+    global ANNOTATION_PIN_RADIUS_MIN, ANNOTATION_PIN_RADIUS_MAX
+    trimmed := Trim(String(value))
+    if !RegExMatch(trimmed, "^\d+$")
+        return false
+    r := Integer(trimmed)
+    return (r >= ANNOTATION_PIN_RADIUS_MIN && r <= ANNOTATION_PIN_RADIUS_MAX)
+}
+
+NormalizeAnnotationPinRadius(value) {
+    global ANNOTATION_PIN_RADIUS_DEFAULT
+    return IsValidAnnotationPinRadius(value) ? Integer(Trim(String(value))) : ANNOTATION_PIN_RADIUS_DEFAULT
+}
+
+IsValidAnnotationTextSize(value) {
+    global ANNOTATION_TEXT_SIZE_MIN, ANNOTATION_TEXT_SIZE_MAX
+    trimmed := Trim(String(value))
+    if !RegExMatch(trimmed, "^\d+$")
+        return false
+    sz := Integer(trimmed)
+    return (sz >= ANNOTATION_TEXT_SIZE_MIN && sz <= ANNOTATION_TEXT_SIZE_MAX)
+}
+
+NormalizeAnnotationTextSize(value) {
+    global ANNOTATION_TEXT_SIZE_DEFAULT
+    return IsValidAnnotationTextSize(value) ? Integer(Trim(String(value))) : ANNOTATION_TEXT_SIZE_DEFAULT
+}
+
+GetNumberPinFontSize(radius, seq) {
+    r := NormalizeAnnotationPinRadius(radius)
+    base := Max(8, Round(r * 0.87))
+    if (seq >= 100)
+        return Max(7, Round(base * 0.68))
+    if (seq >= 10)
+        return Max(7, Round(base * 0.82))
+    return base
+}
+
+GetEffectiveAnnotationColor(toolKey, styleCfg := "") {
+    global ANNOTATION_SYNC_COLOR, ANNOTATION_COMMON_COLOR, ANNOTATION_BOX_COLOR
+    global ANNOTATION_ARROW_COLOR, ANNOTATION_NUMBER_BG_COLOR, ANNOTATION_TEXT_COLOR, ANNOTATION_COLOR_DEFAULT
+    if IsObject(styleCfg) {
+        if styleCfg.syncColor
+            return NormalizeHexColor(styleCfg.commonColor, ANNOTATION_COLOR_DEFAULT)
+        switch toolKey {
+            case "Box":
+                return NormalizeHexColor(styleCfg.boxColor, ANNOTATION_COLOR_DEFAULT)
+            case "Arrow":
+                return NormalizeHexColor(styleCfg.arrowColor, ANNOTATION_COLOR_DEFAULT)
+            case "Number":
+                return NormalizeHexColor(styleCfg.numberBgColor, ANNOTATION_COLOR_DEFAULT)
+            case "Text":
+                return NormalizeHexColor(styleCfg.textColor, ANNOTATION_COLOR_DEFAULT)
+            default:
+                return NormalizeHexColor(styleCfg.commonColor, ANNOTATION_COLOR_DEFAULT)
+        }
+    }
+    if ANNOTATION_SYNC_COLOR
+        return NormalizeHexColor(ANNOTATION_COMMON_COLOR, ANNOTATION_COLOR_DEFAULT)
+    switch toolKey {
+        case "Box":
+            return NormalizeHexColor(ANNOTATION_BOX_COLOR, ANNOTATION_COLOR_DEFAULT)
+        case "Arrow":
+            return NormalizeHexColor(ANNOTATION_ARROW_COLOR, ANNOTATION_COLOR_DEFAULT)
+        case "Number":
+            return NormalizeHexColor(ANNOTATION_NUMBER_BG_COLOR, ANNOTATION_COLOR_DEFAULT)
+        case "Text":
+            return NormalizeHexColor(ANNOTATION_TEXT_COLOR, ANNOTATION_COLOR_DEFAULT)
+        default:
+            return NormalizeHexColor(ANNOTATION_COMMON_COLOR, ANNOTATION_COLOR_DEFAULT)
+    }
+}
+
+DrawArrowAnnotation(pGraphics, ax1, ay1, ax2, ay2, colorHex, lineWidth) {
+    pPen := 0
+    try {
+        lineW := NormalizeAnnotationLineWidth(lineWidth)
+        pPen := Gdip_CreatePen(HexColorToArgb(colorHex), lineW)
+        if !pPen
+            throw Error("Could not create arrow pen")
+        ; Round caps/joins plus anti-aliasing keep diagonal arrowheads crisp at any thickness.
+        try DllCall("gdiplus\GdipSetPenStartCap", "Ptr", pPen, "Int", 2)
+        try DllCall("gdiplus\GdipSetPenEndCap", "Ptr", pPen, "Int", 2)
+        try DllCall("gdiplus\GdipSetPenLineJoin", "Ptr", pPen, "Int", 2)
+        Gdip_SetSmoothingMode(pGraphics, 4)
+
+        status := Gdip_DrawLine(pGraphics, pPen, ax1, ay1, ax2, ay2)
+        if (status != 0)
+            throw Error("Gdip_DrawLine failed with status " status)
+        adx := ax2 - ax1, ady := ay2 - ay1
+        alen := Sqrt(adx * adx + ady * ady)
+        if (alen >= 2) {
+            ux := adx / alen, uy := ady / alen
+            headLen := Min(Max(12, lineW * 5), alen * 0.6)
+            headW := headLen * 0.6
+            bx := ax2 - ux * headLen, by := ay2 - uy * headLen
+            perpX := -uy, perpY := ux
+            wing1X := bx + perpX * headW, wing1Y := by + perpY * headW
+            wing2X := bx - perpX * headW, wing2Y := by - perpY * headW
+            headPts := wing1X "," wing1Y "|" ax2 "," ay2 "|" wing2X "," wing2Y
+            status := Gdip_DrawLines(pGraphics, pPen, headPts)
+            if (status != 0)
+                throw Error("Gdip_DrawLines failed with status " status)
+        }
+    } finally {
+        try Gdip_SetSmoothingMode(pGraphics, 0)
+        if pPen
+            try Gdip_DeletePen(pPen)
+    }
+}
+
+DrawNumberPinAnnotation(pGraphics, centerX, centerY, seq, bgHex, radius) {
+    pBrush := 0
+    pRingPen := 0
+    try {
+        r := NormalizeAnnotationPinRadius(radius)
+        normBg := NormalizeHexColor(bgHex)
+        pBrush := Gdip_BrushCreateSolid(HexColorToArgb(normBg))
+        if !pBrush
+            throw Error("Could not create number pin brush")
+        Gdip_SetSmoothingMode(pGraphics, 4)
+        status := Gdip_FillEllipse(pGraphics, pBrush, centerX - r, centerY - r, r * 2, r * 2)
+        if (status != 0)
+            throw Error("Gdip_FillEllipse failed with status " status)
+        ; Add a subtle dark outline for very bright pin fills (e.g. white) so pins stay visible on light captures.
+        if (GetWcagRelativeLuminance(normBg) >= 0.85) {
+            pRingPen := Gdip_CreatePen(0xFF333333, 1.5)
+            if pRingPen
+                Gdip_DrawEllipse(pGraphics, pRingPen, centerX - r, centerY - r, r * 2, r * 2)
+        }
+        Gdip_SetSmoothingMode(pGraphics, 0)
+
+        textHex := GetContrastTextHexColor(normBg)
+        fontSize := GetNumberPinFontSize(r, seq)
+        textOpts := "x" (centerX - r) " y" (centerY - r) " cFF" textHex " s" fontSize " Bold Center vCenter"
+        status := Gdip_TextToGraphics(pGraphics, String(seq), textOpts, "Malgun Gothic", r * 2, r * 2)
+        if (status != 0)
+            status := Gdip_TextToGraphics(pGraphics, String(seq), textOpts, "Arial", r * 2, r * 2)
+        if (status != 0)
+            throw Error("Gdip_TextToGraphics failed with status " status)
+    } finally {
+        try Gdip_SetSmoothingMode(pGraphics, 0)
+        if pRingPen
+            try Gdip_DeletePen(pRingPen)
+        if pBrush
+            try Gdip_DeleteBrush(pBrush)
+    }
+}
+
+DrawTextAnnotation(pGraphics, textVal, x, y, maxW, maxH, colorHex, fontSize, isBold := true) {
+    normColor := NormalizeHexColor(colorHex)
+    sz := NormalizeAnnotationTextSize(fontSize)
+    opts := "x" x " y" y " cFF" normColor " s" sz (isBold ? " Bold" : "")
+    status := Gdip_TextToGraphics(pGraphics, textVal, opts, "Malgun Gothic", Max(1, maxW), Max(1, maxH))
+    if (status != 0)
+        status := Gdip_TextToGraphics(pGraphics, textVal, opts, "Arial", Max(1, maxW), Max(1, maxH))
+    if (status != 0)
+        throw Error("Gdip_TextToGraphics failed with status " status)
+}
+
+ShowWin32ColorPicker(ownerHwnd, initialHex) {
+    static customColors := Buffer(64, 0)
+    ccSize := (A_PtrSize == 8) ? 72 : 36
+    cc := Buffer(ccSize, 0)
+    NumPut("UInt", ccSize, cc, 0)
+    NumPut("Ptr", ownerHwnd, cc, A_PtrSize == 8 ? 8 : 4)
+    NumPut("UInt", HexColorToColorRef(initialHex), cc, A_PtrSize == 8 ? 24 : 12)
+    NumPut("Ptr", customColors.Ptr, cc, A_PtrSize == 8 ? 32 : 16)
+    NumPut("UInt", 0x00000103, cc, A_PtrSize == 8 ? 40 : 20) ; CC_RGBINIT | CC_FULLOPEN | CC_ANYCOLOR
+    if !DllCall("Comdlg32\ChooseColorW", "Ptr", cc.Ptr, "Int")
+        return ""
+    pickedRef := NumGet(cc, A_PtrSize == 8 ? 24 : 12, "UInt")
+    return ColorRefToHexColor(pickedRef)
+}
+
+LoadAnnotationSettings() {
+    global ANNOTATION_SYNC_COLOR, ANNOTATION_COMMON_COLOR, ANNOTATION_BOX_COLOR
+    global ANNOTATION_ARROW_COLOR, ANNOTATION_NUMBER_BG_COLOR, ANNOTATION_TEXT_COLOR
+    global ANNOTATION_BORDER_WIDTH, ANNOTATION_NUMBER_PIN_RADIUS, ANNOTATION_TEXT_FONT_SIZE, ANNOTATION_TEXT_BOLD
+    global ANNOTATION_COLOR_DEFAULT, ANNOTATION_LINE_WIDTH_DEFAULT, ANNOTATION_PIN_RADIUS_DEFAULT, ANNOTATION_TEXT_SIZE_DEFAULT
+
+    if TryReadLocalSetting("AnnotSyncColor", &savedAnnotSync)
+        ANNOTATION_SYNC_COLOR := (Trim(String(savedAnnotSync)) != "0")
+    else
+        ANNOTATION_SYNC_COLOR := true
+
+    if TryReadLocalSetting("AnnotCommonColor", &savedAnnotCommon)
+        ANNOTATION_COMMON_COLOR := NormalizeHexColor(savedAnnotCommon, ANNOTATION_COLOR_DEFAULT)
+    else
+        ANNOTATION_COMMON_COLOR := ANNOTATION_COLOR_DEFAULT
+
+    if TryReadLocalSetting("AnnotBoxColor", &savedAnnotBox)
+        ANNOTATION_BOX_COLOR := NormalizeHexColor(savedAnnotBox, ANNOTATION_COLOR_DEFAULT)
+    else
+        ANNOTATION_BOX_COLOR := ANNOTATION_COLOR_DEFAULT
+
+    if TryReadLocalSetting("AnnotArrowColor", &savedAnnotArrow)
+        ANNOTATION_ARROW_COLOR := NormalizeHexColor(savedAnnotArrow, ANNOTATION_COLOR_DEFAULT)
+    else
+        ANNOTATION_ARROW_COLOR := ANNOTATION_COLOR_DEFAULT
+
+    if TryReadLocalSetting("AnnotNumberBgColor", &savedAnnotNumBg)
+        ANNOTATION_NUMBER_BG_COLOR := NormalizeHexColor(savedAnnotNumBg, ANNOTATION_COLOR_DEFAULT)
+    else
+        ANNOTATION_NUMBER_BG_COLOR := ANNOTATION_COLOR_DEFAULT
+
+    if TryReadLocalSetting("AnnotTextColor", &savedAnnotTextColor)
+        ANNOTATION_TEXT_COLOR := NormalizeHexColor(savedAnnotTextColor, ANNOTATION_COLOR_DEFAULT)
+    else
+        ANNOTATION_TEXT_COLOR := ANNOTATION_COLOR_DEFAULT
+
+    if TryReadLocalSetting("AnnotLineWidth", &savedAnnotLineW)
+        ANNOTATION_BORDER_WIDTH := NormalizeAnnotationLineWidth(savedAnnotLineW)
+    else
+        ANNOTATION_BORDER_WIDTH := ANNOTATION_LINE_WIDTH_DEFAULT
+
+    if TryReadLocalSetting("AnnotNumberPinRadius", &savedAnnotPinR)
+        ANNOTATION_NUMBER_PIN_RADIUS := NormalizeAnnotationPinRadius(savedAnnotPinR)
+    else
+        ANNOTATION_NUMBER_PIN_RADIUS := ANNOTATION_PIN_RADIUS_DEFAULT
+
+    if TryReadLocalSetting("AnnotTextFontSize", &savedAnnotTextSz)
+        ANNOTATION_TEXT_FONT_SIZE := NormalizeAnnotationTextSize(savedAnnotTextSz)
+    else
+        ANNOTATION_TEXT_FONT_SIZE := ANNOTATION_TEXT_SIZE_DEFAULT
+
+    if TryReadLocalSetting("AnnotTextBold", &savedAnnotBold)
+        ANNOTATION_TEXT_BOLD := (Trim(String(savedAnnotBold)) != "0")
+    else
+        ANNOTATION_TEXT_BOLD := true
+}
+
+SaveAnnotationSettings(cfg) {
+    global CONFIG_DIR, CONFIG_FILE
+    global ANNOTATION_SYNC_COLOR, ANNOTATION_COMMON_COLOR, ANNOTATION_BOX_COLOR
+    global ANNOTATION_ARROW_COLOR, ANNOTATION_NUMBER_BG_COLOR, ANNOTATION_TEXT_COLOR
+    global ANNOTATION_BORDER_WIDTH, ANNOTATION_NUMBER_PIN_RADIUS, ANNOTATION_TEXT_FONT_SIZE, ANNOTATION_TEXT_BOLD
+    global ANNOTATION_COLOR_DEFAULT
+
+    syncVal := cfg.syncColor ? true : false
+    commonVal := NormalizeHexColor(cfg.commonColor, ANNOTATION_COLOR_DEFAULT)
+    boxVal := NormalizeHexColor(cfg.boxColor, ANNOTATION_COLOR_DEFAULT)
+    arrowVal := NormalizeHexColor(cfg.arrowColor, ANNOTATION_COLOR_DEFAULT)
+    numBgVal := NormalizeHexColor(cfg.numberBgColor, ANNOTATION_COLOR_DEFAULT)
+    textColorVal := NormalizeHexColor(cfg.textColor, ANNOTATION_COLOR_DEFAULT)
+    lineWVal := NormalizeAnnotationLineWidth(cfg.lineWidth)
+    pinRVal := NormalizeAnnotationPinRadius(cfg.pinRadius)
+    textSzVal := NormalizeAnnotationTextSize(cfg.textFontSize)
+    boldVal := cfg.textBold ? true : false
+
+    changes := [
+        { Section: "Annotation", Key: "AnnotSyncColor", Value: syncVal ? "1" : "0" },
+        { Section: "Annotation", Key: "AnnotCommonColor", Value: commonVal },
+        { Section: "Annotation", Key: "AnnotBoxColor", Value: boxVal },
+        { Section: "Annotation", Key: "AnnotArrowColor", Value: arrowVal },
+        { Section: "Annotation", Key: "AnnotNumberBgColor", Value: numBgVal },
+        { Section: "Annotation", Key: "AnnotTextColor", Value: textColorVal },
+        { Section: "Annotation", Key: "AnnotLineWidth", Value: String(lineWVal) },
+        { Section: "Annotation", Key: "AnnotNumberPinRadius", Value: String(pinRVal) },
+        { Section: "Annotation", Key: "AnnotTextFontSize", Value: String(textSzVal) },
+        { Section: "Annotation", Key: "AnnotTextBold", Value: boldVal ? "1" : "0" }
+    ]
+    try {
+        if !DirExist(CONFIG_DIR)
+            DirCreate(CONFIG_DIR)
+        SettingsWriteIniValues(CONFIG_FILE, changes)
+    } catch {
+        return false
+    }
+
+    ANNOTATION_SYNC_COLOR := syncVal
+    ANNOTATION_COMMON_COLOR := commonVal
+    ANNOTATION_BOX_COLOR := boxVal
+    ANNOTATION_ARROW_COLOR := arrowVal
+    ANNOTATION_NUMBER_BG_COLOR := numBgVal
+    ANNOTATION_TEXT_COLOR := textColorVal
+    ANNOTATION_BORDER_WIDTH := lineWVal
+    ANNOTATION_NUMBER_PIN_RADIUS := pinRVal
+    ANNOTATION_TEXT_FONT_SIZE := textSzVal
+    ANNOTATION_TEXT_BOLD := boldVal
+    return true
+}
+
+RenderAnnotationStylePreviewBitmap(w, h, styleCfg) {
+    pBmp := 0, pG := 0, bBg := 0, pGrid := 0, pBoxPen := 0
+    try {
+        pBmp := Gdip_CreateBitmap(w, h)
+        if !pBmp
+            return 0
+        pG := Gdip_GraphicsFromImage(pBmp)
+        if !pG
+            throw Error("Could not create preview graphics")
+
+        bBg := Gdip_BrushCreateSolid(0xFFF4F6FA)
+        Gdip_SetCompositingMode(pG, 1)
+        Gdip_FillRectangle(pG, bBg, 0, 0, w, h)
+        Gdip_SetCompositingMode(pG, 0)
+
+        pGrid := Gdip_CreatePen(0xFFE3E7F0, 1)
+        if pGrid {
+            gx := 20
+            while (gx < w) {
+                Gdip_DrawLine(pG, pGrid, gx, 0, gx, h)
+                gx += 20
+            }
+            gy := 20
+            while (gy < h) {
+                Gdip_DrawLine(pG, pGrid, 0, gy, w, gy)
+                gy += 20
+            }
+        }
+
+        lineW := NormalizeAnnotationLineWidth(styleCfg.lineWidth)
+        boxHex := GetEffectiveAnnotationColor("Box", styleCfg)
+        arrowHex := GetEffectiveAnnotationColor("Arrow", styleCfg)
+        numHex := GetEffectiveAnnotationColor("Number", styleCfg)
+        textHex := GetEffectiveAnnotationColor("Text", styleCfg)
+        pinR := NormalizeAnnotationPinRadius(styleCfg.pinRadius)
+        textSz := NormalizeAnnotationTextSize(styleCfg.textFontSize)
+
+        pBoxPen := Gdip_CreatePen(HexColorToArgb(boxHex), lineW)
+        if pBoxPen
+            Gdip_DrawRectangle(pG, pBoxPen, 14, 20, 82, h - 40)
+
+        DrawArrowAnnotation(pG, 110, h - 22, 180, 22, arrowHex, lineW)
+
+        centerY := Round(h / 2)
+        pin1X := 218
+        pin2X := pin1X + Max(36, pinR * 2 + 6)
+        DrawNumberPinAnnotation(pG, pin1X, centerY, 1, numHex, pinR)
+        DrawNumberPinAnnotation(pG, pin2X, centerY, 12, numHex, pinR)
+
+        sampleText := "Sample 한글"
+        textX := pin2X + pinR + 12
+        availW := Max(80, w - textX - 8)
+        availH := Max(24, h - 12)
+        drawTextSz := textSz
+        measuredH := drawTextSz * 1.4
+        boldOpt := styleCfg.textBold ? " Bold" : ""
+        while (drawTextSz > 8) {
+            mOpts := "x" textX " y0 cFF" textHex " s" drawTextSz boldOpt " NoWrap"
+            mRes := Gdip_TextToGraphics(pG, sampleText, mOpts, "Malgun Gothic", availW, availH, 1)
+            if (IsNumber(mRes))
+                mRes := Gdip_TextToGraphics(pG, sampleText, mOpts, "Arial", availW, availH, 1)
+            if (!IsNumber(mRes)) {
+                mParts := StrSplit(String(mRes), "|")
+                if (mParts.Length >= 5
+                    && Integer(mParts[5]) >= StrLen(sampleText)
+                    && Number(mParts[3]) <= availW
+                    && Number(mParts[4]) <= availH) {
+                    measuredH := Number(mParts[4])
+                    break
+                }
+            }
+            drawTextSz -= 2
+        }
+        textY := Max(4, Round((h - measuredH) / 2))
+        DrawTextAnnotation(pG, sampleText, textX, textY, availW, availH, textHex, drawTextSz, styleCfg.textBold)
+
+        outBmp := pBmp
+        pBmp := 0
+        return outBmp
+    } catch {
+        return 0
+    } finally {
+        if pBoxPen
+            try Gdip_DeletePen(pBoxPen)
+        if pGrid
+            try Gdip_DeletePen(pGrid)
+        if bBg
+            try Gdip_DeleteBrush(bBg)
+        if pG
+            try Gdip_DeleteGraphics(pG)
+        if pBmp
+            try Gdip_DisposeImage(pBmp)
+    }
 }
 
 SetJpegQuality(quality) {
@@ -5765,42 +6330,25 @@ LaunchUpdateHelper(sourcePath, targetPath, expectedHash) {
     }
 }
 
-SwitchDashboardPanel(tabIndex, TabGenBtn, TabTrnBtn, TabAbtBtn, GenPanel, TrnPanel, AbtPanel) {
-    TabGenBtn.Opt("cGray +BackgroundTrans")
-    TabGenBtn.Redraw()
-    TabTrnBtn.Opt("cGray +BackgroundTrans")
-    TabTrnBtn.Redraw()
-    TabAbtBtn.Opt("cGray +BackgroundTrans")
-    TabAbtBtn.Redraw()
-
-    for ctrl in GenPanel
-        ctrl.Visible := false
-    for ctrl in TrnPanel
-        ctrl.Visible := false
-    for ctrl in AbtPanel
-        ctrl.Visible := false
-
-    if (tabIndex == 1) {
-        TabGenBtn.Opt("cWhite -BackgroundTrans Background3F3F46")
-        TabGenBtn.Redraw()
-        for ctrl in GenPanel
-            ctrl.Visible := true
-    } else if (tabIndex == 2) {
-        TabTrnBtn.Opt("cWhite -BackgroundTrans Background3F3F46")
-        TabTrnBtn.Redraw()
-        for ctrl in TrnPanel
-            ctrl.Visible := true
-    } else if (tabIndex == 3) {
-        TabAbtBtn.Opt("cWhite -BackgroundTrans Background3F3F46")
-        TabAbtBtn.Redraw()
-        for ctrl in AbtPanel
+SwitchDashboardPanel(tabIndex, tabBtns, panels) {
+    for idx, btn in tabBtns {
+        btn.Opt("cGray +BackgroundTrans")
+        btn.Redraw()
+        for ctrl in panels[idx]
+            ctrl.Visible := false
+    }
+    if (tabIndex >= 1 && tabIndex <= tabBtns.Length) {
+        tabBtns[tabIndex].Opt("cWhite -BackgroundTrans Background3F3F46")
+        tabBtns[tabIndex].Redraw()
+        for ctrl in panels[tabIndex]
             ctrl.Visible := true
     }
 }
 
 SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, BorderWidthCombo, initialBorderColor,
     initialBorderWidth, AutoClipboardChk, initialAutoClipboard, FontSizeEdit, HotkeyCombo, LangCombo, LV_ImageLangs,
-    SaveFolderEdit, saveFolderChosen, OcrEngineCombo, initialOcrEngine, OcrLanguagesEdit, initialOcrLanguages) {
+    SaveFolderEdit, saveFolderChosen, OcrEngineCombo, initialOcrEngine, OcrLanguagesEdit, initialOcrLanguages,
+    annotationCfg := "") {
     global IMAGE_TRANSLATE_LANGS, REG_PATH
     ; Returns the list of settings that could not be saved (empty means everything succeeded).
     problems := []
@@ -5857,6 +6405,10 @@ SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, Bor
     }
     if borderChanged
         UpdateAllClipWinBorders()
+    if IsObject(annotationCfg) {
+        if !SaveAnnotationSettings(annotationCfg)
+            problems.Push("Edit tool style / 편집 도구 스타일")
+    }
     if !SetTextTranslateFontSize(FontSizeEdit.Value)
         problems.Push("Translate font size / 번역 글꼴 크기")
     if !SetTextTranslateHotkey(GetTextTranslateHotkeyByLabel(HotkeyCombo.Text))
@@ -5887,14 +6439,21 @@ SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, Bor
     return problems
 }
 
-ShowDashboardDialog() {
+ShowDashboardDialog(initialTab := 1) {
     global APP_NAME, APP_VERSION, DashboardHwnd, CLIP_WIDTH, WINDOW_BORDER_WIDTH, WINDOW_BORDER_COLOR, AUTO_CLIPBOARD, SAVE_IMAGE_FORMAT, JPG_QUALITY, TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_HOTKEY, TEXT_TRANSLATE_FONT_SIZE, IMAGE_TRANSLATE_LANGS, OCR_ENGINE, OCR_LANGUAGES, bmcBtnPath, ENABLE_BMC_AUTO_DOWNLOAD
+    global ANNOTATION_SYNC_COLOR, ANNOTATION_COMMON_COLOR, ANNOTATION_BOX_COLOR, ANNOTATION_ARROW_COLOR
+    global ANNOTATION_NUMBER_BG_COLOR, ANNOTATION_TEXT_COLOR, ANNOTATION_BORDER_WIDTH
+    global ANNOTATION_NUMBER_PIN_RADIUS, ANNOTATION_TEXT_FONT_SIZE, ANNOTATION_TEXT_BOLD
+    global ANNOTATION_COLOR_DEFAULT, ANNOTATION_LINE_WIDTH_DEFAULT, ANNOTATION_PIN_RADIUS_DEFAULT, ANNOTATION_TEXT_SIZE_DEFAULT
+    global ANNOTATION_LINE_WIDTH_MIN, ANNOTATION_LINE_WIDTH_MAX, ANNOTATION_PIN_RADIUS_MIN, ANNOTATION_PIN_RADIUS_MAX
+    global ANNOTATION_TEXT_SIZE_MIN, ANNOTATION_TEXT_SIZE_MAX
 
     if (DashboardHwnd && WinExist("ahk_id " DashboardHwnd)) {
         WinActivate("ahk_id " DashboardHwnd)
         return
     }
 
+    editPreviewToken := 0
     DashGui := Gui("-Caption +AlwaysOnTop +ToolWindow +Border -DPIScale", APP_NAME " Settings")
     DashGui.BackColor := "1E1E24"
     DashGui.SetFont("s9", "Segoe UI")
@@ -5909,6 +6468,10 @@ ShowDashboardDialog() {
     DestroyDash(*) {
         global DashboardHwnd
         try DetachGithubUpdateControls(DashGui.Hwnd)
+        if editPreviewToken {
+            try Gdip_Shutdown(editPreviewToken)
+            editPreviewToken := 0
+        }
         DashboardHwnd := 0
         DashGui.Destroy()
     }
@@ -5921,10 +6484,13 @@ ShowDashboardDialog() {
     TabGenBtn := DashGui.Add("Text", "x10 y60 w140 h40 +0x200 Center +BackgroundTrans cWhite Background3F3F46", "⚙️ General")
     TabGenBtn.SetFont("s10 Bold", "Segoe UI")
 
-    TabTrnBtn := DashGui.Add("Text", "x10 y110 w140 h40 +0x200 Center +BackgroundTrans cGray", "🌐 Translate && OCR")
+    TabEditBtn := DashGui.Add("Text", "x10 y110 w140 h40 +0x200 Center +BackgroundTrans cGray", "✏️ Edit Tools")
+    TabEditBtn.SetFont("s10 Bold", "Segoe UI")
+
+    TabTrnBtn := DashGui.Add("Text", "x10 y160 w140 h40 +0x200 Center +BackgroundTrans cGray", "🌐 Translate && OCR")
     TabTrnBtn.SetFont("s10 Bold", "Segoe UI")
 
-    TabAbtBtn := DashGui.Add("Text", "x10 y160 w140 h40 +0x200 Center +BackgroundTrans cGray", "ℹ️ About")
+    TabAbtBtn := DashGui.Add("Text", "x10 y210 w140 h40 +0x200 Center +BackgroundTrans cGray", "ℹ️ About")
     TabAbtBtn.SetFont("s10 Bold", "Segoe UI")
 
     ManualBtn := DashGui.Add("Text", "x10 y520 w140 h32 BackgroundFFDD00 c1E1E24 Center +0x200", "📖 Manual")
@@ -5997,7 +6563,210 @@ ShowDashboardDialog() {
     GenPanel.Push(StartupChk)
     GenPanel.Push(DashGui.Add("Text", "x198 y398 w540 h18 Background2A2D3C cA0A0A0", "Creates a Startup folder shortcut after Save and Close."))
 
-    ; 2. Translation Panel
+    ; 2. Edit Tools Panel (Annotation colors, sizes, and live preview)
+    EditPanel := []
+    editState := {
+        syncColor: ANNOTATION_SYNC_COLOR,
+        commonColor: ANNOTATION_COMMON_COLOR,
+        boxColor: ANNOTATION_BOX_COLOR,
+        arrowColor: ANNOTATION_ARROW_COLOR,
+        numberBgColor: ANNOTATION_NUMBER_BG_COLOR,
+        textColor: ANNOTATION_TEXT_COLOR,
+        lineWidth: ANNOTATION_BORDER_WIDTH,
+        pinRadius: ANNOTATION_NUMBER_PIN_RADIUS,
+        textFontSize: ANNOTATION_TEXT_FONT_SIZE,
+        textBold: ANNOTATION_TEXT_BOLD
+    }
+
+    lblEditColors := DashGui.Add("Text", "x180 y60 w580 h22 +BackgroundTrans cFFFFFF", "Annotation Colors")
+    lblEditColors.SetFont("s10 Bold")
+    EditPanel.Push(lblEditColors)
+
+    AnnotSyncColorChk := DashGui.Add("CheckBox", "x180 y88 w265 h24 Background1E1E24 cWhite" (editState.syncColor ? " Checked" : ""),
+        " Use same color for all tools")
+    EditPanel.Push(AnnotSyncColorChk)
+
+    colorRows := Map()
+    BuildEditColorRow(key, labelText, yPos, isCommon := false) {
+        if !isCommon
+            EditPanel.Push(DashGui.Add("Text", "x180 y" (yPos + 3) " w265 h22 +BackgroundTrans cCCCCCC", labelText))
+        curHex := editState.%key%
+        swatch := DashGui.Add("Text", "x452 y" (yPos + 2) " w22 h20 +Border Background" curHex, "")
+        ddl := DashGui.Add("DropDownList", "x480 y" yPos " w175 Choose" GetAnnotationColorIndex(curHex),
+            GetAnnotationColorPresetLabels(curHex))
+        pickBtn := DashGui.Add("Button", "x662 y" (yPos - 1) " w98 h25", "🎨 Pick…")
+        EditPanel.Push(swatch)
+        EditPanel.Push(ddl)
+        EditPanel.Push(pickBtn)
+        rowObj := { key: key, swatch: swatch, ddl: ddl, pickBtn: pickBtn, isCommon: isCommon }
+        colorRows[key] := rowObj
+        return rowObj
+    }
+
+    BuildEditColorRow("commonColor", "", 87, true)
+    BuildEditColorRow("boxColor", "▢ Box Outline (Shift+Drag)", 120)
+    BuildEditColorRow("arrowColor", "➡️ Arrow (Shift+Alt+Drag)", 150)
+    BuildEditColorRow("numberBgColor", "🔢 Number Pin Bg (Ctrl+Alt+Click)", 180)
+    BuildEditColorRow("textColor", "✍️ Text Markup (Shift+Ctrl+Click)", 210)
+
+    EditPanel.Push(DashGui.Add("Text", "x180 y244 w580 h1 Background3F3F46", ""))
+    lblEditSizes := DashGui.Add("Text", "x180 y254 w580 h22 +BackgroundTrans cFFFFFF", "Sizes && Thickness")
+    lblEditSizes.SetFont("s10 Bold")
+    EditPanel.Push(lblEditSizes)
+
+    EditPanel.Push(DashGui.Add("Text", "x180 y285 w112 h22 +BackgroundTrans cCCCCCC", "Line Width (px)"))
+    AnnotLineWidthEdit := DashGui.Add("Edit", "x295 y281 w58 h24 Number", editState.lineWidth)
+    EditPanel.Push(AnnotLineWidthEdit)
+    EditPanel.Push(DashGui.Add("Text", "x360 y285 w90 h22 +BackgroundTrans cA0A0A0", "(1–10 Box/Arrow)"))
+
+    EditPanel.Push(DashGui.Add("Text", "x465 y285 w102 h22 +BackgroundTrans cCCCCCC", "Pin Radius (px)"))
+    AnnotPinRadiusEdit := DashGui.Add("Edit", "x570 y281 w58 h24 Number", editState.pinRadius)
+    EditPanel.Push(AnnotPinRadiusEdit)
+    EditPanel.Push(DashGui.Add("Text", "x635 y285 w90 h22 +BackgroundTrans cA0A0A0", "(10–30)"))
+
+    EditPanel.Push(DashGui.Add("Text", "x180 y319 w112 h22 +BackgroundTrans cCCCCCC", "Text Size (px)"))
+    AnnotTextSizeEdit := DashGui.Add("Edit", "x295 y315 w58 h24 Number", editState.textFontSize)
+    EditPanel.Push(AnnotTextSizeEdit)
+    EditPanel.Push(DashGui.Add("Text", "x360 y319 w90 h22 +BackgroundTrans cA0A0A0", "(8–48)"))
+
+    AnnotTextBoldChk := DashGui.Add("CheckBox", "x465 y316 w280 h24 Background1E1E24 cCCCCCC" (editState.textBold ? " Checked" : ""),
+        " Bold text (Malgun Gothic)")
+    EditPanel.Push(AnnotTextBoldChk)
+
+    EditPanel.Push(DashGui.Add("Text", "x180 y350 w580 h1 Background3F3F46", ""))
+    lblEditPrev := DashGui.Add("Text", "x180 y360 w260 h22 +BackgroundTrans cFFFFFF", "Live Preview")
+    lblEditPrev.SetFont("s10 Bold")
+    EditPanel.Push(lblEditPrev)
+
+    AnnotResetBtn := DashGui.Add("Button", "x630 y356 w130 h26", "↺ Reset Defaults")
+    EditPanel.Push(AnnotResetBtn)
+
+    EditPreviewPic := DashGui.Add("Picture", "x180 y390 w580 h104 +Border BackgroundF4F6FA", "")
+    EditPanel.Push(EditPreviewPic)
+
+    SetEditRowColorUI(rowObj, hexVal) {
+        norm := NormalizeHexColor(hexVal, ANNOTATION_COLOR_DEFAULT)
+        rowObj.ddl.Delete()
+        rowObj.ddl.Add(GetAnnotationColorPresetLabels(norm))
+        rowObj.ddl.Choose(GetAnnotationColorIndex(norm))
+        rowObj.swatch.Opt("Background" norm)
+        rowObj.swatch.Redraw()
+    }
+
+    RefreshEditPreview(*) {
+        previewCfg := {
+            syncColor: editState.syncColor,
+            commonColor: editState.commonColor,
+            boxColor: editState.boxColor,
+            arrowColor: editState.arrowColor,
+            numberBgColor: editState.numberBgColor,
+            textColor: editState.textColor,
+            lineWidth: NormalizeAnnotationLineWidth(AnnotLineWidthEdit.Value),
+            pinRadius: NormalizeAnnotationPinRadius(AnnotPinRadiusEdit.Value),
+            textFontSize: NormalizeAnnotationTextSize(AnnotTextSizeEdit.Value),
+            textBold: AnnotTextBoldChk.Value ? true : false
+        }
+        if !editPreviewToken {
+            try editPreviewToken := Gdip_Startup()
+            catch
+                return
+        }
+        if !editPreviewToken
+            return
+        pPrevBmp := RenderAnnotationStylePreviewBitmap(580, 104, previewCfg)
+        if !pPrevBmp
+            return
+        hPrevBmp := 0
+        try {
+            hPrevBmp := Gdip_CreateHBITMAPFromBitmap(pPrevBmp)
+            if hPrevBmp
+                EditPreviewPic.Value := "HBITMAP:*" hPrevBmp
+        } finally {
+            if hPrevBmp
+                try DllCall("Gdi32\DeleteObject", "Ptr", hPrevBmp)
+            try Gdip_DisposeImage(pPrevBmp)
+        }
+    }
+
+    UpdateEditColorControlsState(*) {
+        syncOn := AnnotSyncColorChk.Value ? true : false
+        editState.syncColor := syncOn
+        commonRow := colorRows["commonColor"]
+        commonRow.ddl.Enabled := syncOn
+        commonRow.pickBtn.Enabled := syncOn
+        commonRow.swatch.Opt("Background" editState.commonColor)
+        commonRow.swatch.Redraw()
+
+        for _, toolKey in ["boxColor", "arrowColor", "numberBgColor", "textColor"] {
+            rObj := colorRows[toolKey]
+            rObj.ddl.Enabled := !syncOn
+            rObj.pickBtn.Enabled := !syncOn
+            shownHex := syncOn ? editState.commonColor : editState.%toolKey%
+            rObj.swatch.Opt("Background" shownHex)
+            rObj.swatch.Redraw()
+        }
+        RefreshEditPreview()
+    }
+
+    BindEditColorEvents(rowObj) {
+        OnDdlChange(*) {
+            picked := GetAnnotationColorFromLabel(rowObj.ddl.Text, editState.%rowObj.key%)
+            editState.%rowObj.key% := picked
+            rowObj.swatch.Opt("Background" picked)
+            rowObj.swatch.Redraw()
+            UpdateEditColorControlsState()
+        }
+        OnPickColor(*) {
+            if (!rowObj.isCommon && editState.syncColor)
+                return
+            if (rowObj.isCommon && !editState.syncColor)
+                return
+            picked := ShowWin32ColorPicker(DashGui.Hwnd, editState.%rowObj.key%)
+            if (picked == "")
+                return
+            editState.%rowObj.key% := picked
+            SetEditRowColorUI(rowObj, picked)
+            UpdateEditColorControlsState()
+        }
+        rowObj.ddl.OnEvent("Change", OnDdlChange)
+        rowObj.pickBtn.OnEvent("Click", OnPickColor)
+        rowObj.swatch.OnEvent("Click", OnPickColor)
+    }
+
+    for _, rowObj in colorRows
+        BindEditColorEvents(rowObj)
+
+    AnnotSyncColorChk.OnEvent("Click", UpdateEditColorControlsState)
+    AnnotLineWidthEdit.OnEvent("Change", RefreshEditPreview)
+    AnnotPinRadiusEdit.OnEvent("Change", RefreshEditPreview)
+    AnnotTextSizeEdit.OnEvent("Change", RefreshEditPreview)
+    AnnotTextBoldChk.OnEvent("Click", RefreshEditPreview)
+
+    ResetEditDefaults(*) {
+        editState.syncColor := true
+        editState.commonColor := ANNOTATION_COLOR_DEFAULT
+        editState.boxColor := ANNOTATION_COLOR_DEFAULT
+        editState.arrowColor := ANNOTATION_COLOR_DEFAULT
+        editState.numberBgColor := ANNOTATION_COLOR_DEFAULT
+        editState.textColor := ANNOTATION_COLOR_DEFAULT
+        editState.lineWidth := ANNOTATION_LINE_WIDTH_DEFAULT
+        editState.pinRadius := ANNOTATION_PIN_RADIUS_DEFAULT
+        editState.textFontSize := ANNOTATION_TEXT_SIZE_DEFAULT
+        editState.textBold := true
+
+        AnnotSyncColorChk.Value := 1
+        for _, rowObj in colorRows
+            SetEditRowColorUI(rowObj, ANNOTATION_COLOR_DEFAULT)
+        AnnotLineWidthEdit.Value := ANNOTATION_LINE_WIDTH_DEFAULT
+        AnnotPinRadiusEdit.Value := ANNOTATION_PIN_RADIUS_DEFAULT
+        AnnotTextSizeEdit.Value := ANNOTATION_TEXT_SIZE_DEFAULT
+        AnnotTextBoldChk.Value := 1
+        UpdateEditColorControlsState()
+    }
+    AnnotResetBtn.OnEvent("Click", ResetEditDefaults)
+    UpdateEditColorControlsState()
+
+    ; 3. Translation Panel
     TrnPanel := []
     lbl3 := DashGui.Add("Text", "x180 y60 w580 h22 +BackgroundTrans cFFFFFF", "Text Translation Default")
     lbl3.SetFont("s10 Bold")
@@ -6168,15 +6937,17 @@ ShowDashboardDialog() {
     CheckUpdateBtn.OnEvent("Click", (*) => StartGithubUpdateCheck(true))
     ViewUpdateBtn.OnEvent("Click", DownloadAndInstallGithubUpdate)
 
+    tabBtns := [TabGenBtn, TabEditBtn, TabTrnBtn, TabAbtBtn]
+    panels := [GenPanel, EditPanel, TrnPanel, AbtPanel]
+
     ShowAboutPanel(*) {
-        SwitchDashboardPanel(3, TabGenBtn, TabTrnBtn, TabAbtBtn, GenPanel, TrnPanel, AbtPanel)
+        SwitchDashboardPanel(4, tabBtns, panels)
         StartGithubUpdateCheck()
     }
 
-    TabGenBtn.OnEvent("Click", (*) => SwitchDashboardPanel(1, TabGenBtn, TabTrnBtn, TabAbtBtn, GenPanel, TrnPanel,
-        AbtPanel))
-    TabTrnBtn.OnEvent("Click", (*) => SwitchDashboardPanel(2, TabGenBtn, TabTrnBtn, TabAbtBtn, GenPanel, TrnPanel,
-        AbtPanel))
+    TabGenBtn.OnEvent("Click", (*) => SwitchDashboardPanel(1, tabBtns, panels))
+    TabEditBtn.OnEvent("Click", (*) => (SwitchDashboardPanel(2, tabBtns, panels), RefreshEditPreview()))
+    TabTrnBtn.OnEvent("Click", (*) => SwitchDashboardPanel(3, tabBtns, panels))
     TabAbtBtn.OnEvent("Click", ShowAboutPanel)
 
     ; --- Shared bottom buttons ---
@@ -6187,11 +6958,23 @@ ShowDashboardDialog() {
     ; Free-text fields are validated before anything is persisted, so a rejected field never closes
     ; the dialog with the other settings half-applied. Returns the first offending field or "".
     ValidateDashboardInputs() {
+        if !IsValidAnnotationLineWidth(AnnotLineWidthEdit.Value)
+            return { control: AnnotLineWidthEdit, panel: 2,
+                message: Format("⚠️ Line width must be between {1} and {2} px.`r`n⚠️ 선 굵기는 {1}–{2} px 사이여야 합니다.",
+                    ANNOTATION_LINE_WIDTH_MIN, ANNOTATION_LINE_WIDTH_MAX) }
+        if !IsValidAnnotationPinRadius(AnnotPinRadiusEdit.Value)
+            return { control: AnnotPinRadiusEdit, panel: 2,
+                message: Format("⚠️ Number pin radius must be between {1} and {2} px.`r`n⚠️ 번호 핀 반지름은 {1}–{2} px 사이여야 합니다.",
+                    ANNOTATION_PIN_RADIUS_MIN, ANNOTATION_PIN_RADIUS_MAX) }
+        if !IsValidAnnotationTextSize(AnnotTextSizeEdit.Value)
+            return { control: AnnotTextSizeEdit, panel: 2,
+                message: Format("⚠️ Annotation text size must be between {1} and {2} px.`r`n⚠️ 텍스트 글꼴 크기는 {1}–{2} px 사이여야 합니다.",
+                    ANNOTATION_TEXT_SIZE_MIN, ANNOTATION_TEXT_SIZE_MAX) }
         if (NormalizeOcrLanguages(OcrLanguagesEdit.Value) == "")
-            return { control: OcrLanguagesEdit, panel: 2,
+            return { control: OcrLanguagesEdit, panel: 3,
                 message: "⚠️ OCR languages: use BCP 47 tags such as ko-KR,en-US`r`n⚠️ OCR 언어는 ko-KR,en-US 같은 BCP 47 태그로 입력하세요." }
         if !IsValidTextTranslateFontSize(FontSizeEdit.Value)
-            return { control: FontSizeEdit, panel: 2,
+            return { control: FontSizeEdit, panel: 3,
                 message: Format("⚠️ Translate font size must be between {1} and {2}.`r`n⚠️ 번역 글꼴 크기는 {1}–{2} 사이여야 합니다.",
                     TEXT_TRANSLATE_FONT_SIZE_MIN, TEXT_TRANSLATE_FONT_SIZE_MAX) }
         return ""
@@ -6200,24 +6983,48 @@ ShowDashboardDialog() {
     SaveAllSettings(*) {
         invalid := ValidateDashboardInputs()
         if IsObject(invalid) {
-            SwitchDashboardPanel(invalid.panel, TabGenBtn, TabTrnBtn, TabAbtBtn, GenPanel, TrnPanel, AbtPanel)
+            SwitchDashboardPanel(invalid.panel, tabBtns, panels)
             try invalid.control.Focus()
             ShowTimedTooltip(invalid.message, 4000)
             return
         }
+        editCfgToSave := {
+            syncColor: AnnotSyncColorChk.Value ? true : false,
+            commonColor: editState.commonColor,
+            boxColor: editState.boxColor,
+            arrowColor: editState.arrowColor,
+            numberBgColor: editState.numberBgColor,
+            textColor: editState.textColor,
+            lineWidth: Integer(Trim(AnnotLineWidthEdit.Value)),
+            pinRadius: Integer(Trim(AnnotPinRadiusEdit.Value)),
+            textFontSize: Integer(Trim(AnnotTextSizeEdit.Value)),
+            textBold: AnnotTextBoldChk.Value ? true : false
+        }
         problems := SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, BorderWidthCombo,
             initialBorderColor, initialBorderWidth, AutoClipboardChk, initialAutoClipboard, FontSizeEdit,
             HotkeyCombo, LangCombo, LV_ImageLangs, SaveFolderEdit, saveFolderChosen, OcrEngineCombo,
-            initialOcrEngine, OcrLanguagesEdit, initialOcrLanguages)
+            initialOcrEngine, OcrLanguagesEdit, initialOcrLanguages, editCfgToSave)
         if (problems.Length == 0) {
             ShowTimedTooltip("✅ All settings saved.", 1500)
+            DestroyDash()
         } else {
+            ; Sync initial baselines with any settings that succeeded before keeping the dialog open for retry.
+            initialAutoClipboard := AUTO_CLIPBOARD
+            initialBorderColor := WINDOW_BORDER_COLOR
+            initialBorderWidth := WINDOW_BORDER_WIDTH
+            initialOcrEngine := OCR_ENGINE
+            initialOcrLanguages := OCR_LANGUAGES
+            saveFolderFailed := false
             detail := ""
-            for _, problem in problems
+            for _, problem in problems {
                 detail .= "`r`n• " problem
+                if InStr(problem, "Save folder")
+                    saveFolderFailed := true
+            }
+            if (saveFolderChosen && !saveFolderFailed)
+                saveFolderChosen := false
             ShowTimedTooltip("⚠️ Some settings could not be saved / 일부 설정을 저장하지 못했습니다:" detail, 5000)
         }
-        DestroyDash()
     }
 
     SaveBtn.OnEvent("Click", SaveAllSettings)
@@ -6227,7 +7034,10 @@ ShowDashboardDialog() {
     DashGui.OnEvent("Escape", DestroyDash)
 
     ; Initial tab setup
-    SwitchDashboardPanel(1, TabGenBtn, TabTrnBtn, TabAbtBtn, GenPanel, TrnPanel, AbtPanel)
+    startTab := (initialTab >= 1 && initialTab <= 4) ? initialTab : 1
+    SwitchDashboardPanel(startTab, tabBtns, panels)
+    if (startTab == 4)
+        StartGithubUpdateCheck()
 
     settingsPos := GetCenteredPositionOnMouseMonitor(780, 570)
     DashGui.Show("x" settingsPos.x " y" settingsPos.y " w780 h570")
@@ -6524,12 +7334,13 @@ GetManualText(lang) {
             • 우클릭: 컨텍스트 메뉴
               🔤 Extract Text (Local OCR): 이미지를 외부로 보내지 않고 텍스트 추출
             
-              🟥 Shift + 드래그: 빨간 테두리 박스 그리기
+              ▢ Shift + 드래그: 테두리 박스 그리기 (색·굵기는 설정 → Edit Tools에서 변경 가능)
               🟨 Ctrl + 드래그: 노란 형광펜 하이라이트
               🟩 Alt + 드래그: 초록 형광펜 하이라이트
-              ➡️ 우클릭 메뉴 → Arrow: 드래그 방향으로 화살표 그리기
-              🔢 우클릭 메뉴 → Number Pin: 클릭 위치에 번호 핀 표시 (1, 2, 3… 자동 증가)
+              ➡️ Shift + Alt + 드래그: 드래그 방향으로 화살표 그리기 (우클릭 메뉴 → Arrow)
+              🔢 Ctrl + Alt + 클릭: 클릭 위치에 번호 핀 표시 (1, 2, 3… 자동 증가, 우클릭 메뉴 → Number Pin)
               🌫️ 우클릭 메뉴 → Mosaic: 드래그 영역을 모자이크 처리 (민감정보 가리기)
+              ✍️ Shift + Ctrl + 클릭: 텍스트 주석 추가 (색·크기·굵기는 설정 → Edit Tools)
               ↩️ Ctrl + Z: 그리기 실행 취소
 
               📋 Ctrl + C: 클립보드에 이미지 복사
@@ -6593,9 +7404,13 @@ GetManualText(lang) {
             • Prawy przycisk myszy: menu kontekstowe
               🔤 Extract Text (Local OCR): rozpoznaj tekst lokalnie bez wysyłania obrazu
             
-              🟥 Shift + przeciągnij: czerwona ramka
+              ▢ Shift + przeciągnij: ramka (kolor i grubość w Ustawienia → Edit Tools)
               🟨 Ctrl + przeciągnij: żółte podświetlenie
               🟩 Alt + przeciągnij: zielone podświetlenie
+              ➡️ Shift + Alt + przeciągnij: strzałka (lub menu → Arrow)
+              🔢 Ctrl + Alt + kliknięcie: znacznik numeru 1, 2, 3… (lub menu → Number Pin)
+              🌫️ Menu → Mosaic: zamazanie obszaru mozaiką
+              ✍️ Shift + Ctrl + kliknięcie: adnotacja tekstowa (kolor, rozmiar i pogrubienie w Edit Tools)
               ↩️ Ctrl + Z: cofnij rysowanie
             
               📋 Ctrl + C: kopiuj do schowka
@@ -6658,9 +7473,13 @@ GetManualText(lang) {
             • Rechtsklick: Kontextmenü
               🔤 Extract Text (Local OCR): Text lokal erkennen, ohne das Bild hochzuladen
             
-              🟥 Shift + Ziehen: Roten Rahmen zeichnen
+              ▢ Shift + Ziehen: Rahmen zeichnen (Farbe & Breite unter Einstellungen → Edit Tools)
               🟨 Strg + Ziehen: Gelbe Hervorhebung
               🟩 Alt + Ziehen: Grüne Hervorhebung
+              ➡️ Shift + Alt + Ziehen: Pfeil zeichnen (oder Rechtsklick → Arrow)
+              🔢 Strg + Alt + Klick: Nummern-Pin 1, 2, 3… (oder Rechtsklick → Number Pin)
+              🌫️ Rechtsklick → Mosaic: Bereich verpixeln
+              ✍️ Shift + Strg + Klick: Textkommentar (Farbe, Größe & Fett unter Edit Tools)
               ↩️ Strg + Z: Zeichnung rückgängig machen
             
               📋 Strg + C: In Zwischenablage kopieren
@@ -6723,9 +7542,13 @@ GetManualText(lang) {
             • Clic droit : menu contextuel
               🔤 Extract Text (Local OCR) : reconnaître le texte localement, sans envoyer l'image
             
-              🟥 Shift + glisser : cadre rouge
+              ▢ Shift + glisser : cadre (couleur et épaisseur dans Paramètres → Edit Tools)
               🟨 Ctrl + glisser : surlignage jaune
               🟩 Alt + glisser : surlignage vert
+              ➡️ Shift + Alt + glisser : flèche (ou clic droit → Arrow)
+              🔢 Ctrl + Alt + clic : repère numéroté 1, 2, 3… (ou clic droit → Number Pin)
+              🌫️ Clic droit → Mosaic : pixelliser une zone
+              ✍️ Shift + Ctrl + clic : annotation texte (couleur, taille et gras dans Edit Tools)
               ↩️ Ctrl + Z : annuler le dessin
             
               📋 Ctrl + C : copier dans le presse-papiers
@@ -6788,9 +7611,13 @@ GetManualText(lang) {
             • Clic derecho: menú contextual
               🔤 Extract Text (Local OCR): reconocer texto localmente sin enviar la imagen
             
-              🟥 Shift + arrastrar: marco rojo
+              ▢ Shift + arrastrar: recuadro (color y grosor en Configuración → Edit Tools)
               🟨 Ctrl + arrastrar: resaltado amarillo
               🟩 Alt + arrastrar: resaltado verde
+              ➡️ Shift + Alt + arrastrar: flecha (o clic derecho → Arrow)
+              🔢 Ctrl + Alt + clic: marcador numerado 1, 2, 3… (o clic derecho → Number Pin)
+              🌫️ Clic derecho → Mosaic: pixelar un área
+              ✍️ Shift + Ctrl + clic: nota de texto (color, tamaño y negrita en Edit Tools)
               ↩️ Ctrl + Z: deshacer dibujo
             
               📋 Ctrl + C: copiar al portapapeles
@@ -6854,12 +7681,13 @@ GetManualText(lang) {
         • Right-click: Context menu
           🔤 Extract Text (Local OCR): recognize text locally without uploading the image
         
-          🟥 Shift + Drag: Draw a red border box
+          ▢ Shift + Drag: Draw a box outline (customize color & width in Settings → Edit Tools)
           🟨 Ctrl + Drag: Yellow highlight
           🟩 Alt + Drag: Green highlight
-          ➡️ Right-click menu → Arrow: Draw an arrow in the drag direction
-          🔢 Right-click menu → Number Pin: Stamp a numbered pin where you click (1, 2, 3… auto-increment)
+          ➡️ Shift + Alt + Drag: Draw an arrow in the drag direction (or right-click menu → Arrow)
+          🔢 Ctrl + Alt + Click: Stamp a numbered pin where you click (1, 2, 3… auto-increment, or right-click menu → Number Pin)
           🌫️ Right-click menu → Mosaic: Pixelate the dragged area (mask sensitive info)
+          ✍️ Shift + Ctrl + Click: Add text markup (customize color, size & bold in Settings → Edit Tools)
           ↩️ Ctrl + Z: Undo drawing
 
           📋 Ctrl + C: Copy image to clipboard

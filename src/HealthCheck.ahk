@@ -182,6 +182,7 @@ RunHealthCheckSuite(errors) {
     Check(() => CheckOcrLazyInputIsolation(), "OCR prepares engine-specific images lazily without blocking fallbacks")
     Check(() => CheckOcrInputPreprocessing(), "OCR input preprocessing scales small captures and pads uniform borders")
     Check(() => CheckAnnotationTools(), "annotation number pin, mosaic alpha integrity, and DPI coordinate mapping")
+    Check(() => CheckEditToolStyleSettings(), "edit tool style colors, WCAG contrast, INI reload, and live preview rendering")
     Check(() => CheckClipboardAndOutputQuality(), "1:1 output bitmap fidelity and lossless PNG/DIB clipboard encoding")
     Check(() => CheckCaptureAndTranslationReliability(), "capture UX strings, async HTTP polling cancellation, and stale popup generation guards")
 }
@@ -1158,8 +1159,34 @@ CheckAnnotationTools() {
                 return false
 
             SCW_Undo(clipHwnd)
-            return (info.pBitmap == initClip && info.AnnotSeq == 1 && info.UndoStack.Length == 0 && info.UndoSeqStack.Length == 0
+            if !(info.pBitmap == initClip && info.AnnotSeq == 1 && info.UndoStack.Length == 0 && info.UndoSeqStack.Length == 0
                 && info.bitmapRevision == 2 && Gdip_GetPixel(info.pBitmap, 10, 10) == 0xFF112233)
+                return false
+
+            ; Modifier-key shortcut resolution across non-AltGr (US/Korean) and AltGr (UK/EU) layouts.
+            if (ResolveClipModifierAnnotationMode(0, 0, 0, 0, 0, 0, false) != ""
+                || ResolveClipModifierAnnotationMode(1, 0, 0, 0, 0, 0, false) != "Red"
+                || ResolveClipModifierAnnotationMode(0, 1, 0, 0, 0, 0, false) != "Red"
+                || ResolveClipModifierAnnotationMode(0, 0, 1, 0, 0, 0, false) != "Yellow"
+                || ResolveClipModifierAnnotationMode(0, 0, 0, 1, 0, 0, false) != "Yellow"
+                || ResolveClipModifierAnnotationMode(0, 0, 0, 0, 1, 0, false) != "Green"
+                || ResolveClipModifierAnnotationMode(0, 0, 0, 0, 0, 1, false) != "Green"
+                || ResolveClipModifierAnnotationMode(1, 0, 1, 0, 0, 0, false) != "Text"
+                || ResolveClipModifierAnnotationMode(1, 0, 0, 0, 1, 0, false) != "Arrow"
+                || ResolveClipModifierAnnotationMode(0, 1, 0, 0, 1, 0, false) != "Arrow"
+                || ResolveClipModifierAnnotationMode(1, 0, 0, 0, 0, 1, false) != "Arrow"
+                || ResolveClipModifierAnnotationMode(0, 0, 1, 0, 1, 0, false) != "Number"
+                || ResolveClipModifierAnnotationMode(0, 0, 1, 0, 0, 1, false) != "Number" ; Non-AltGr: LCtrl + RAlt
+                || ResolveClipModifierAnnotationMode(0, 0, 0, 1, 1, 0, false) != "Number"
+                || ResolveClipModifierAnnotationMode(0, 0, 0, 1, 0, 1, false) != "Number"
+                || ResolveClipModifierAnnotationMode(1, 0, 1, 0, 1, 0, false) != ""
+                || ResolveClipModifierAnnotationMode(1, 0, 1, 0, 0, 1, false) != ""       ; Non-AltGr: 3-key no-op
+                || ResolveClipModifierAnnotationMode(0, 0, 1, 0, 0, 1, true) != "Green"   ; AltGr layout: AltGr alone
+                || ResolveClipModifierAnnotationMode(1, 0, 1, 0, 0, 1, true) != "Arrow"   ; AltGr layout: Shift + AltGr
+                || ResolveClipModifierAnnotationMode(0, 0, 1, 0, 1, 0, true) != "Number"  ; AltGr layout: LCtrl + LAlt
+                || ResolveClipModifierAnnotationMode(0, 0, 0, 1, 0, 1, true) != "Number") ; AltGr layout: RCtrl + RAlt
+                return false
+            return true
         } finally {
             if (clipHwnd && ClipWins.Has(clipHwnd))
                 try CloseClipWin(ClipWins[clipHwnd].gui)
@@ -1176,6 +1203,262 @@ CheckAnnotationTools() {
         WINDOW_BORDER_WIDTH := oldBorderW
         WINDOW_BORDER_COLOR := oldBorderColor
         UNDO_MAX := oldUndoMax
+    }
+}
+
+CheckEditToolStyleSettings() {
+    global CONFIG_DIR, CONFIG_FILE
+    global ANNOTATION_SYNC_COLOR, ANNOTATION_COMMON_COLOR, ANNOTATION_BOX_COLOR
+    global ANNOTATION_ARROW_COLOR, ANNOTATION_NUMBER_BG_COLOR, ANNOTATION_TEXT_COLOR
+    global ANNOTATION_BORDER_WIDTH, ANNOTATION_NUMBER_PIN_RADIUS, ANNOTATION_TEXT_FONT_SIZE, ANNOTATION_TEXT_BOLD
+
+    ; 1. Hex normalization, ARGB / Win32 COLORREF roundtrip, and WCAG contrast text color.
+    if (NormalizeHexColor("#1e88e5") != "1E88E5"
+        || NormalizeHexColor("bad", "2E7D32") != "2E7D32"
+        || HexColorToArgb("1E88E5") != 0xFF1E88E5
+        || HexColorToColorRef("1E88E5") != 0x00E5881E
+        || ColorRefToHexColor(0x00E5881E) != "1E88E5"
+        || GetContrastTextHexColor("FF0000") != "FFFFFF"
+        || GetContrastTextHexColor("1E88E5") != "FFFFFF"
+        || GetContrastTextHexColor("111111") != "FFFFFF"
+        || GetContrastTextHexColor("FF6D00") != "111111" ; WCAG contrast: dark 6.69:1 vs white 2.82:1
+        || GetContrastTextHexColor("FFEB3B") != "111111"
+        || GetContrastTextHexColor("FFFFFF") != "111111")
+        return false
+
+    ; 2. Preset & custom label parsing.
+    customLabels := GetAnnotationColorPresetLabels("12AB34")
+    if (customLabels.Length != 9 || GetAnnotationColorIndex("12AB34") != 9
+        || GetAnnotationColorFromLabel(customLabels[9]) != "12AB34"
+        || GetAnnotationColorIndex("FF0000") != 1)
+        return false
+
+    ; 3. Size validators, normalizers, and 2-/3-digit pin font scaling.
+    if (!IsValidAnnotationLineWidth(1) || !IsValidAnnotationLineWidth(10) || IsValidAnnotationLineWidth(0) || IsValidAnnotationLineWidth(11) || IsValidAnnotationLineWidth("abc")
+        || !IsValidAnnotationPinRadius(10) || !IsValidAnnotationPinRadius(30) || IsValidAnnotationPinRadius(9) || IsValidAnnotationPinRadius(31)
+        || !IsValidAnnotationTextSize(8) || !IsValidAnnotationTextSize(48) || IsValidAnnotationTextSize(7) || IsValidAnnotationTextSize(49)
+        || NormalizeAnnotationLineWidth(99) != 3 || NormalizeAnnotationPinRadius(99) != 15 || NormalizeAnnotationTextSize(99) != 14)
+        return false
+    f1 := GetNumberPinFontSize(15, 1)
+    f12 := GetNumberPinFontSize(15, 12)
+    f120 := GetNumberPinFontSize(15, 120)
+    if (f1 != 13 || !(f1 > f12 && f12 > f120 && f120 >= 7))
+        return false
+
+    ; 4. Sync vs individual effective color resolution.
+    syncCfg := { syncColor: true, commonColor: "1E88E5", boxColor: "FF0000", arrowColor: "2E7D32", numberBgColor: "FFEB3B", textColor: "8E24AA" }
+    splitCfg := { syncColor: false, commonColor: "1E88E5", boxColor: "FF0000", arrowColor: "2E7D32", numberBgColor: "FFEB3B", textColor: "8E24AA" }
+    if (GetEffectiveAnnotationColor("Box", syncCfg) != "1E88E5"
+        || GetEffectiveAnnotationColor("Arrow", syncCfg) != "1E88E5"
+        || GetEffectiveAnnotationColor("Number", syncCfg) != "1E88E5"
+        || GetEffectiveAnnotationColor("Text", syncCfg) != "1E88E5"
+        || GetEffectiveAnnotationColor("Box", splitCfg) != "FF0000"
+        || GetEffectiveAnnotationColor("Arrow", splitCfg) != "2E7D32"
+        || GetEffectiveAnnotationColor("Number", splitCfg) != "FFEB3B"
+        || GetEffectiveAnnotationColor("Text", splitCfg) != "8E24AA")
+        return false
+
+    ; 5. Settings section routing + isolated INI persistence roundtrip.
+    for _, k in ["AnnotSyncColor", "AnnotCommonColor", "AnnotBoxColor", "AnnotArrowColor",
+        "AnnotNumberBgColor", "AnnotTextColor", "AnnotLineWidth", "AnnotNumberPinRadius",
+        "AnnotTextFontSize", "AnnotTextBold"] {
+        if (GetSettingSection(k) != "Annotation")
+            return false
+    }
+
+    oldDir := CONFIG_DIR, oldFile := CONFIG_FILE
+    oldSync := ANNOTATION_SYNC_COLOR, oldCommon := ANNOTATION_COMMON_COLOR
+    oldBox := ANNOTATION_BOX_COLOR, oldArrow := ANNOTATION_ARROW_COLOR
+    oldNumBg := ANNOTATION_NUMBER_BG_COLOR, oldTextColor := ANNOTATION_TEXT_COLOR
+    oldLineW := ANNOTATION_BORDER_WIDTH, oldPinR := ANNOTATION_NUMBER_PIN_RADIUS
+    oldTextSz := ANNOTATION_TEXT_FONT_SIZE, oldBold := ANNOTATION_TEXT_BOLD
+    tmpCfgDir := A_Temp "\clipocr_hc_annot_" DllCall("GetCurrentProcessId")
+    try {
+        CONFIG_DIR := tmpCfgDir
+        CONFIG_FILE := tmpCfgDir "\config.ini"
+        saveCfg := { syncColor: false, commonColor: "FF6D00", boxColor: "1E88E5", arrowColor: "2E7D32",
+            numberBgColor: "FFEB3B", textColor: "8E24AA", lineWidth: 5, pinRadius: 20, textFontSize: 22, textBold: false }
+        if !SaveAnnotationSettings(saveCfg)
+            return false
+        ; Scramble all 10 runtime globals, then reload through the production startup loader.
+        ANNOTATION_SYNC_COLOR := true
+        ANNOTATION_COMMON_COLOR := "000000"
+        ANNOTATION_BOX_COLOR := "000000"
+        ANNOTATION_ARROW_COLOR := "000000"
+        ANNOTATION_NUMBER_BG_COLOR := "000000"
+        ANNOTATION_TEXT_COLOR := "000000"
+        ANNOTATION_BORDER_WIDTH := 1
+        ANNOTATION_NUMBER_PIN_RADIUS := 10
+        ANNOTATION_TEXT_FONT_SIZE := 8
+        ANNOTATION_TEXT_BOLD := true
+        LoadAnnotationSettings()
+        if (ANNOTATION_SYNC_COLOR != false || ANNOTATION_COMMON_COLOR != "FF6D00"
+            || ANNOTATION_BOX_COLOR != "1E88E5" || ANNOTATION_ARROW_COLOR != "2E7D32"
+            || ANNOTATION_NUMBER_BG_COLOR != "FFEB3B" || ANNOTATION_TEXT_COLOR != "8E24AA"
+            || ANNOTATION_BORDER_WIDTH != 5 || ANNOTATION_NUMBER_PIN_RADIUS != 20
+            || ANNOTATION_TEXT_FONT_SIZE != 22 || ANNOTATION_TEXT_BOLD != false)
+            return false
+    } finally {
+        CONFIG_DIR := oldDir, CONFIG_FILE := oldFile
+        ANNOTATION_SYNC_COLOR := oldSync, ANNOTATION_COMMON_COLOR := oldCommon
+        ANNOTATION_BOX_COLOR := oldBox, ANNOTATION_ARROW_COLOR := oldArrow
+        ANNOTATION_NUMBER_BG_COLOR := oldNumBg, ANNOTATION_TEXT_COLOR := oldTextColor
+        ANNOTATION_BORDER_WIDTH := oldLineW, ANNOTATION_NUMBER_PIN_RADIUS := oldPinR
+        ANNOTATION_TEXT_FONT_SIZE := oldTextSz, ANNOTATION_TEXT_BOLD := oldBold
+        try DirDelete(tmpCfgDir, true)
+    }
+
+    ; 6. GDI+ drawing smoke checks (short thick arrow clamp, contrast pin, Korean text, max-size preview pixels).
+    editToken := 0, pCanvas := 0, gCanvas := 0, bWhiteBg := 0, pPrev := 0
+    try {
+        editToken := Gdip_Startup()
+        if !editToken
+            return false
+        pCanvas := Gdip_CreateBitmap(240, 120)
+        gCanvas := pCanvas ? Gdip_GraphicsFromImage(pCanvas) : 0
+        bWhiteBg := Gdip_BrushCreateSolid(0xFFFFFFFF)
+        if (!pCanvas || !gCanvas || !bWhiteBg)
+            return false
+        Gdip_SetCompositingMode(gCanvas, 1)
+        Gdip_FillRectangle(gCanvas, bWhiteBg, 0, 0, 240, 120)
+        Gdip_SetCompositingMode(gCanvas, 0)
+
+        ; Short thick arrow (length 20px, lineWidth 10px): scan entire strip behind start x=40 to ensure zero overshoot.
+        DrawArrowAnnotation(gCanvas, 40, 60, 60, 60, "1E88E5", 10)
+        loop 81 {
+            yy := 20 + A_Index - 1
+            loop 24 {
+                xx := 5 + A_Index - 1
+                if (Gdip_GetPixel(pCanvas, xx, yy) != 0xFFFFFFFF)
+                    return false
+            }
+        }
+        foundArrowBlue := false
+        loop 20 {
+            px := Gdip_GetPixel(pCanvas, 40 + A_Index - 1, 60)
+            if (px != 0xFFFFFFFF && ((px & 0xFF) > ((px >> 16) & 0xFF))) {
+                foundArrowBlue := true
+                break
+            }
+        }
+
+        DrawNumberPinAnnotation(gCanvas, 130, 60, 12, "FFEB3B", 18)
+        DrawTextAnnotation(gCanvas, "한글OK", 165, 45, 70, 40, "8E24AA", 14, false)
+
+        foundYellowFill := false
+        foundDarkDigit := false
+        loop 28 {
+            yy := 46 + A_Index - 1
+            loop 28 {
+                xx := 116 + A_Index - 1
+                px := Gdip_GetPixel(pCanvas, xx, yy)
+                if (px == 0xFFFFEB3B)
+                    foundYellowFill := true
+                else if (px != 0xFFFFFFFF && ((px >> 16) & 0xFF) < 60 && ((px >> 8) & 0xFF) < 60 && (px & 0xFF) < 60)
+                    foundDarkDigit := true
+            }
+        }
+        foundPurpleText := false
+        loop 28 {
+            yy := 45 + A_Index - 1
+            loop 60 {
+                xx := 165 + A_Index - 1
+                px := Gdip_GetPixel(pCanvas, xx, yy)
+                if (px != 0xFFFFFFFF && ((px >> 16) & 0xFF) > 100 && (px & 0xFF) > 120 && ((px >> 8) & 0xFF) < 120) {
+                    foundPurpleText := true
+                    break 2
+                }
+            }
+        }
+        if (!foundArrowBlue || !foundYellowFill || !foundDarkDigit || !foundPurpleText)
+            return false
+
+        ; Max-size preview check (pinRadius=30, textFontSize=48, white pin dark border + purple Korean text rendered).
+        pPrev := RenderAnnotationStylePreviewBitmap(580, 104, {
+            syncColor: false, commonColor: "FF0000", boxColor: "1E88E5", arrowColor: "FF6D00",
+            numberBgColor: "FFFFFF", textColor: "8E24AA", lineWidth: 10, pinRadius: 30, textFontSize: 48, textBold: true
+        })
+        if (!pPrev || Gdip_GetImageWidth(pPrev) != 580 || Gdip_GetImageHeight(pPrev) != 104)
+            return false
+        foundWhitePinRing := false
+        loop 10 {
+            px := Gdip_GetPixel(pPrev, 185 + A_Index - 1, 52)
+            if (((px >> 16) & 0xFF) < 90 && ((px >> 8) & 0xFF) < 90 && (px & 0xFF) < 90) {
+                foundWhitePinRing := true
+                break
+            }
+        }
+        ; Check both the ASCII prefix ("Sample") and the Korean suffix ("한글") by measuring pixel span & right-end ink.
+        minTextX := 9999
+        maxTextX := -1
+        loop 72 {
+            yy := 16 + A_Index - 1
+            loop 244 {
+                xx := 330 + A_Index - 1
+                px := Gdip_GetPixel(pPrev, xx, yy)
+                if (((px >> 16) & 0xFF) > 100 && (px & 0xFF) > 120 && ((px >> 8) & 0xFF) < 120) {
+                    if (xx < minTextX)
+                        minTextX := xx
+                    if (xx > maxTextX)
+                        maxTextX := xx
+                }
+            }
+        }
+        ; Render a "Sample" reference at the same max-size preview geometry to prove "한글" adds width past "Sample".
+        pRef := 0, gRef := 0, bRefBg := 0
+        refMaxX := -1
+        try {
+            pRef := Gdip_CreateBitmap(580, 104)
+            gRef := pRef ? Gdip_GraphicsFromImage(pRef) : 0
+            bRefBg := Gdip_BrushCreateSolid(0xFFF4F6FA)
+            if (!pRef || !gRef || !bRefBg)
+                return false
+            Gdip_SetCompositingMode(gRef, 1)
+            Gdip_FillRectangle(gRef, bRefBg, 0, 0, 580, 104)
+            Gdip_SetCompositingMode(gRef, 0)
+            ; At pinRadius=30, pin2X=284 -> textX=326, availW=246; measure "Sample 한글" fitted size to compare against "Sample".
+            fitSz := 48
+            while (fitSz > 8) {
+                mResRef := Gdip_TextToGraphics(gRef, "Sample 한글", "x326 y0 cFF8E24AA s" fitSz " Bold NoWrap", "Malgun Gothic", 246, 92, 1)
+                if (!IsNumber(mResRef)) {
+                    mPartsRef := StrSplit(String(mResRef), "|")
+                    if (mPartsRef.Length >= 5 && Integer(mPartsRef[5]) >= 9 && Number(mPartsRef[3]) <= 246 && Number(mPartsRef[4]) <= 92)
+                        break
+                }
+                fitSz -= 2
+            }
+            DrawTextAnnotation(gRef, "Sample", 326, 20, 246, 80, "8E24AA", fitSz, true)
+            loop 72 {
+                yy := 16 + A_Index - 1
+                loop 244 {
+                    xx := 330 + A_Index - 1
+                    px := Gdip_GetPixel(pRef, xx, yy)
+                    if (((px >> 16) & 0xFF) > 100 && (px & 0xFF) > 120 && ((px >> 8) & 0xFF) < 120 && xx > refMaxX)
+                        refMaxX := xx
+                }
+            }
+        } finally {
+            if bRefBg
+                try Gdip_DeleteBrush(bRefBg)
+            if gRef
+                try Gdip_DeleteGraphics(gRef)
+            if pRef
+                try Gdip_DisposeImage(pRef)
+        }
+        if (!foundWhitePinRing || minTextX > 400 || refMaxX < 0 || maxTextX <= refMaxX + 25)
+            return false
+        return true
+    } finally {
+        if pPrev
+            try Gdip_DisposeImage(pPrev)
+        if bWhiteBg
+            try Gdip_DeleteBrush(bWhiteBg)
+        if gCanvas
+            try Gdip_DeleteGraphics(gCanvas)
+        if pCanvas
+            try Gdip_DisposeImage(pCanvas)
+        if editToken
+            try Gdip_Shutdown(editToken)
     }
 }
 
