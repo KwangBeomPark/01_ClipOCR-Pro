@@ -4,8 +4,13 @@
 
 | 역할 | 위치와 대표 흐름 |
 |---|---|
-| 시작·캡처·주석·UI | `src/ClipOCR-Pro.ahk`: 설정 이관 → 단축키 등록 → 영역 캡처 → 주석(`Edit Tools` 스타일·`Shift+Alt+Drag` 화살표·`Ctrl+Alt+Click` 번호 핀)·번역·설정창·업데이트 |
-| OCR | `src/OcrService.ahk`: OCR 엔진(Auto/RapidOCR/Windows/Tesseract)·언어 선택 → 캡처 이미지 인식 → 결과 표시 |
+| 시작·캡처·창·업데이트 | `src/ClipOCR-Pro.ahk`: `--health-check`(설정 이관 전 조기 종료) / `--ocr-file`(설정 로드 후 트레이·단축키 전 종료) / 일반 실행(설정 이관 → 전역 상태·단축키 등록 → 영역 캡처 → 플로팅 창·메뉴·OCR 결과 팝업 → GitHub 업데이트·시작프로그램) |
+| 클립보드 안전 | `src/ClipboardSafety.ahk`: 클립보드 락·백업/복원·소유자 호환성 검증·Outlook 웹메일 용량 추정·무손실 PNG+DIB 기록 |
+| 주석·Edit Tools | `src/AnnotationTools.ahk`: 드래그 미리보기·AltGr 안전 보조키 판정·주석(박스/형광펜/화살표/번호 핀/텍스트/모자이크) 렌더링·`Edit Tools` 색상/WCAG/INI 저장 |
+| 번역 서비스 | `src/TranslateService.ahk`: 선택 텍스트·이미지 Google 번역 요청/폴링·최초 동의·언어/단축키 옵션·번역 결과 팝업 |
+| 설정 대시보드 | `src/DashboardDialog.ahk`: `Preferences & About` 탭 전환·입력 검증·설정 저장(`Edit Tools` 실시간 미리보기 포함) |
+| 다국어 UI·매뉴얼 | `src/ManualTexts.ahk`: 런타임 UI 문자열 테이블(`UIText`), 매뉴얼 창 및 6개 언어 매뉴얼 텍스트 |
+| OCR | `src/OcrService.ahk`: OCR 엔진(Auto/RapidOCR/Windows/Tesseract)·언어 선택 → 캡처 이미지 인식 → 결과 반환 |
 | 설정·우선순위 | `src/SettingsManager.ahk`: `UserSetting/config.ini`(`[General]`/`[Image]`/`[Translation]`/`[OCR]`/`[Annotation]`) 우선 → 누락된 레지스트리 값 1회 복사 |
 | 안전한 저장 | `src/AtomicSettings.ahk`: 같은 폴더의 임시 파일 검증 → FlushFileBuffers → 원자적 교체, 실패하면 원본 유지 |
 | 공통 설정 | `src/SuiteRegistry.ahk`: 앱 설정이 없는 경우 관리형 `PL_Suite` 공통 기본값 확인(읽기 전용) |

@@ -73,8 +73,59 @@ if ($null -ne $appVersionValue -and $null -ne $fileVersionValue) {
     Assert-Project ($fileVersionValue -eq "$appVersionValue.0") "App and file versions differ."
 }
 
-foreach ($include in @("SuiteRegistry.ahk", "OcrService.ahk", "HealthCheck.ahk", "SettingsManager.ahk")) {
+foreach ($include in @(
+    "SuiteRegistry.ahk",
+    "OcrService.ahk",
+    "HealthCheck.ahk",
+    "SettingsManager.ahk",
+    "ClipboardSafety.ahk",
+    "AnnotationTools.ahk",
+    "TranslateService.ahk",
+    "DashboardDialog.ahk",
+    "ManualTexts.ahk"
+)) {
     Assert-Project ($main -match "(?m)^#Include $([regex]::Escape($include))$") "Missing module include: $include"
+    Assert-Project (Test-Path -LiteralPath (Join-Path $repoRoot "src\$include") -PathType Leaf) "Missing module file: src\$include"
+}
+
+foreach ($fnOnlyModule in @(
+    "ClipboardSafety.ahk",
+    "AnnotationTools.ahk",
+    "TranslateService.ahk",
+    "DashboardDialog.ahk",
+    "ManualTexts.ahk"
+)) {
+    $modPath = Join-Path $repoRoot "src\$fnOnlyModule"
+    if (Test-Path -LiteralPath $modPath -PathType Leaf) {
+        $modRaw = (Get-Content -Raw -LiteralPath $modPath) -replace "`r`n", "`n"
+        Assert-Project ($modRaw -notmatch '\bFileInstall\b') "$fnOnlyModule must not contain FileInstall directives."
+        Assert-Project ($modRaw -notmatch '(?m)^#') "$fnOnlyModule must not contain top-level # directives."
+        Assert-Project ($modRaw -notmatch '(?m)^global\s') "$fnOnlyModule must not contain top-level global declarations."
+        Assert-Project ($modRaw -notmatch '(?m)^[^\s;].*::') "$fnOnlyModule must not contain top-level hotkey definitions."
+        $inBlockComment = $false
+        $inContinuation = $false
+        foreach ($rawLine in ($modRaw -split "`n")) {
+            $trimmed = $rawLine.Trim()
+            if ($inBlockComment) {
+                if ($trimmed -match '^\*/') { $inBlockComment = $false }
+                continue
+            }
+            if ($trimmed -match '^/\*') { $inBlockComment = $true; continue }
+            if ($inContinuation) {
+                if ($trimmed -match '^\)') { $inContinuation = $false }
+                continue
+            }
+            if ($trimmed -match '^\((?:\s*(?:Join|LTrim|RTrim0|Comments|`|%|,)[^)]*)?$' -and $trimmed -notmatch '\)$') {
+                $inContinuation = $true
+                continue
+            }
+            if ($rawLine -eq '' -or $rawLine -match '^[\s;]' -or $rawLine -match '^[A-Za-z_][A-Za-z0-9_]*\s*\(' -or $rawLine -match '^\}\s*(?:;.*)?$') {
+                continue
+            }
+            Assert-Project $false "$fnOnlyModule contains unexpected top-level line outside functions: $rawLine"
+            break
+        }
+    }
 }
 
 $menuNumbers = @([regex]::Matches($main, '(?m)^ClipMenu\.Add\("[^"]*? (\d+)\.') |
@@ -84,9 +135,13 @@ for ($index = 0; $index -lt $menuNumbers.Count; $index++) {
     Assert-Project ($menuNumbers[$index] -eq ($index + 1)) "Capture-menu numbering is out of sequence."
 }
 
-foreach ($readOnlyModule in @("SuiteRegistry.ahk", "OcrService.ahk", "HealthCheck.ahk", "AtomicSettings.ahk", "SettingsManager.ahk")) {
-    $moduleText = Get-Content -Raw -LiteralPath (Join-Path $repoRoot "src\$readOnlyModule")
-    Assert-Project ($moduleText -notmatch '\bRegWrite\b') "$readOnlyModule must not write Registry values."
+$ahkSources = Get-ChildItem -LiteralPath (Join-Path $repoRoot "src") -Filter "*.ahk" -File |
+    Where-Object { $_.Name -ne "Gdip_All.ahk" } |
+    Sort-Object Name
+Assert-Project ($ahkSources.Count -gt 0) "Expected project .ahk source files under src/."
+foreach ($sourceFile in $ahkSources) {
+    $moduleText = Get-Content -Raw -LiteralPath $sourceFile.FullName
+    Assert-Project ($moduleText -notmatch '\bRegWrite\b') "$($sourceFile.Name) must not write Registry values."
 }
 
 $ocrText = Get-Content -Raw -LiteralPath (Join-Path $repoRoot "src\OcrService.ahk")
