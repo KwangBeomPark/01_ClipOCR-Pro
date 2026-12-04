@@ -94,7 +94,7 @@
       <circle cx="24" cy="24" r="12" fill="#06b6d4" fill-opacity="0.15"/>
       <path d="M19 24h10M24 19v10" stroke="#22d3ee" stroke-width="2" stroke-linecap="round"/>
       <text x="44" y="24" fill="#f1f5f9" font-size="12" font-weight="600">Screen Snipping Canvas</text>
-      <text x="44" y="40" fill="#94a3b8" font-size="10">Global Hotkey: <tspan fill="#38bdf8" font-weight="600">Win+Alt+C</tspan></text>
+      <text x="44" y="40" fill="#94a3b8" font-size="10">Global Hotkey: <tspan fill="#38bdf8" font-weight="600">Win+Drag</tspan></text>
       <text x="44" y="54" fill="#64748b" font-size="9.5">Snip ERP screens &amp; vouchers</text>
     </g>
 
@@ -119,14 +119,14 @@
       <text x="44" y="54" fill="#64748b" font-size="9.5">Seamless across dual monitors</text>
     </g>
 
-    <!-- Item 4: Image Drag & Drop -->
+    <!-- Item 4: CLI File OCR -->
     <g transform="translate(14, 319)">
       <rect width="182" height="68" rx="9" fill="url(#subcard-grad)" stroke="#1e293b" stroke-width="1"/>
       <circle cx="24" cy="24" r="12" fill="#10b981" fill-opacity="0.15"/>
       <path d="M19 28v-8h10v8M24 16v8" stroke="#34d399" stroke-width="1.8" stroke-linecap="round"/>
-      <text x="44" y="24" fill="#f1f5f9" font-size="12" font-weight="600">Image File Import</text>
-      <text x="44" y="40" fill="#94a3b8" font-size="10">Drag &amp; Drop Receipts</text>
-      <text x="44" y="54" fill="#64748b" font-size="9.5">PNG, JPG, BMP file support</text>
+      <text x="44" y="24" fill="#f1f5f9" font-size="12" font-weight="600">CLI File OCR</text>
+      <text x="44" y="40" fill="#94a3b8" font-size="10">--ocr-file Automation</text>
+      <text x="44" y="54" fill="#64748b" font-size="9.5">Direct PNG, JPG, BMP input</text>
     </g>
 
     <!-- Bottom Note -->
@@ -193,16 +193,16 @@
       <rect width="394" height="88" rx="9" fill="url(#subcard-grad)" stroke="#4338ca" stroke-width="1"/>
       <rect x="14" y="14" width="22" height="22" rx="4" fill="#6366f1" fill-opacity="0.2"/>
       <text x="25" y="29" fill="#a5b4fc" font-size="12" font-weight="700" text-anchor="middle">⚙️</text>
-      <text x="46" y="26" fill="#f8fafc" font-size="12" font-weight="600">Text Formatting &amp; Sensitive Data Masking</text>
-      <text x="46" y="42" fill="#94a3b8" font-size="10.5">• Markdown Table formatting for easy pasting into Excel, Notion, or Jira</text>
-      <text x="46" y="58" fill="#94a3b8" font-size="10.5">• Quick annotation pins, arrows, and highlights for team guides</text>
-      <text x="46" y="74" fill="#94a3b8" font-size="10.5">• Mosaic blur to hide sensitive unit prices or personal account numbers</text>
+      <text x="46" y="26" fill="#f8fafc" font-size="12" font-weight="600">Annotations &amp; Sensitive Data Masking</text>
+      <text x="46" y="42" fill="#94a3b8" font-size="10.5">• Plain-text OCR copy &amp; clipboard resize (400–1600 px / Original)</text>
+      <text x="46" y="58" fill="#94a3b8" font-size="10.5">• Quick boxes, arrows, numbered pins, highlights &amp; text notes</text>
+      <text x="46" y="74" fill="#94a3b8" font-size="10.5">• Mosaic blur to hide sensitive unit prices or account numbers</text>
     </g>
 
     <!-- Bottom Engine Status -->
     <rect x="18" y="445" width="394" height="53" rx="7" fill="#1e1b4b" fill-opacity="0.5" stroke="#4f46e5" stroke-width="0.8"/>
-    <text x="30" y="466" fill="#a5b4fc" font-size="10.5" font-weight="700">🔒 100% On-Device Privacy</text>
-    <text x="30" y="483" fill="#cbd5e1" font-size="9.5">Extracted text stays completely on your PC — zero corporate data leaks</text>
+    <text x="30" y="466" fill="#a5b4fc" font-size="10.5" font-weight="700">🔒 Local OCR vs. Optional Translation</text>
+    <text x="30" y="483" fill="#cbd5e1" font-size="9.5">OCR stays local; Translate sends selected/OCR text or image to Google</text>
   </g>
 
   <!-- Flow Connector 2 -> 3 -->
@@ -227,14 +227,14 @@
       <text x="44" y="54" fill="#64748b" font-size="9.5">Paste directly via Ctrl+V</text>
     </g>
 
-    <!-- Item 2: Table Format -->
+    <!-- Item 2: Plain-Text OCR Result -->
     <g transform="translate(14, 163)">
       <rect width="182" height="68" rx="9" fill="url(#subcard-grad)" stroke="#1e293b" stroke-width="1"/>
       <circle cx="24" cy="24" r="12" fill="#06b6d4" fill-opacity="0.15"/>
-      <text x="24" y="28" fill="#22d3ee" font-size="11" font-weight="700" text-anchor="middle">📊</text>
-      <text x="44" y="24" fill="#f1f5f9" font-size="12" font-weight="600">Table Structure</text>
-      <text x="44" y="40" fill="#94a3b8" font-size="10">Formatted Grid Text</text>
-      <text x="44" y="54" fill="#64748b" font-size="9.5">Paste into Excel cells easily</text>
+      <text x="24" y="28" fill="#22d3ee" font-size="11" font-weight="700" text-anchor="middle">🔤</text>
+      <text x="44" y="24" fill="#f1f5f9" font-size="12" font-weight="600">OCR Text Popup</text>
+      <text x="44" y="40" fill="#94a3b8" font-size="10">Copyable Plain Text</text>
+      <text x="44" y="54" fill="#64748b" font-size="9.5">Copy or translate on demand</text>
     </g>
 
     <!-- Item 3: Annotated Image -->
@@ -243,18 +243,18 @@
       <circle cx="24" cy="24" r="12" fill="#8b5cf6" fill-opacity="0.15"/>
       <text x="24" y="28" fill="#c084fc" font-size="11" font-weight="700" text-anchor="middle">🖍️</text>
       <text x="44" y="24" fill="#f1f5f9" font-size="12" font-weight="600">Annotated Images</text>
-      <text x="44" y="40" fill="#94a3b8" font-size="10">Boxes, Notes &amp; Pins</text>
+      <text x="44" y="40" fill="#94a3b8" font-size="10">Boxes, Arrows &amp; Pins</text>
       <text x="44" y="54" fill="#64748b" font-size="9.5">Ready for SOP user manuals</text>
     </g>
 
-    <!-- Item 4: History -->
+    <!-- Item 4: File Save -->
     <g transform="translate(14, 319)">
       <rect width="182" height="68" rx="9" fill="url(#subcard-grad)" stroke="#10b981" fill-opacity="0.15"/>
       <circle cx="24" cy="24" r="12" fill="#34d399" fill-opacity="0.15"/>
-      <text x="24" y="28" fill="#34d399" font-size="11" font-weight="700" text-anchor="middle">🕒</text>
-      <text x="44" y="24" fill="#f1f5f9" font-size="12" font-weight="600">Tray Capture Log</text>
-      <text x="44" y="40" fill="#94a3b8" font-size="10">Quick Recent Access</text>
-      <text x="44" y="54" fill="#64748b" font-size="9.5">Review recent captures</text>
+      <text x="24" y="28" fill="#34d399" font-size="11" font-weight="700" text-anchor="middle">💾</text>
+      <text x="44" y="24" fill="#f1f5f9" font-size="12" font-weight="600">PNG / JPG Save</text>
+      <text x="44" y="40" fill="#94a3b8" font-size="10">Ctrl+S Quality Presets</text>
+      <text x="44" y="54" fill="#64748b" font-size="9.5">Save to your chosen folder</text>
     </g>
 
     <!-- Bottom Output Status -->
@@ -280,7 +280,8 @@
       <rect width="146" height="88" rx="9" fill="url(#subcard-grad)" stroke="#065f46" stroke-width="1"/>
       <text x="14" y="30" fill="#34d399" font-size="18" font-weight="800">Fast &amp; Easy</text>
       <text x="14" y="48" fill="#f1f5f9" font-size="11" font-weight="600">Quick Evidence Snip</text>
-      <text x="14" y="64" fill="#94a3b8" font-size="9.5">Keep images visible on top while comparing</text>
+      <text x="14" y="64" fill="#94a3b8" font-size="9.5">Keep clips pinned</text>
+      <text x="14" y="77" fill="#94a3b8" font-size="9.5">on top while working</text>
     </g>
 
     <!-- Benefit 2: On-Device -->
@@ -288,7 +289,8 @@
       <rect width="146" height="88" rx="9" fill="url(#subcard-grad)" stroke="#065f46" stroke-width="1"/>
       <text x="14" y="30" fill="#34d399" font-size="18" font-weight="800">On-Device</text>
       <text x="14" y="48" fill="#f1f5f9" font-size="11" font-weight="600">Safe OCR Reading</text>
-      <text x="14" y="64" fill="#94a3b8" font-size="9.5">Reads text locally with zero cloud leaks</text>
+      <text x="14" y="64" fill="#94a3b8" font-size="9.5">OCR stays local;</text>
+      <text x="14" y="77" fill="#94a3b8" font-size="9.5">Translate is opt-in</text>
     </g>
 
     <!-- Benefit 3: Multilingual -->
@@ -296,21 +298,23 @@
       <rect width="146" height="88" rx="9" fill="url(#subcard-grad)" stroke="#065f46" stroke-width="1"/>
       <text x="14" y="30" fill="#34d399" font-size="18" font-weight="800">Multilingual</text>
       <text x="14" y="48" fill="#f1f5f9" font-size="11" font-weight="600">EN • KO • PL</text>
-      <text x="14" y="64" fill="#94a3b8" font-size="9.5">Easy translation for multinational teams</text>
+      <text x="14" y="64" fill="#94a3b8" font-size="9.5">Optional Google</text>
+      <text x="14" y="77" fill="#94a3b8" font-size="9.5">Translate workflow</text>
     </g>
 
     <!-- Benefit 4: Team Ready -->
     <g transform="translate(12, 385)">
       <rect width="146" height="88" rx="9" fill="url(#subcard-grad)" stroke="#065f46" stroke-width="1"/>
       <text x="14" y="30" fill="#34d399" font-size="18" font-weight="800">Team Ready</text>
-      <text x="14" y="48" fill="#f1f5f9" font-size="11" font-weight="600">Portable Utility</text>
-      <text x="14" y="64" fill="#94a3b8" font-size="9.5">Runs on company PCs without admin rights</text>
+      <text x="14" y="48" fill="#f1f5f9" font-size="11" font-weight="600">One-Click Setup</text>
+      <text x="14" y="64" fill="#94a3b8" font-size="9.5">Per-user install</text>
+      <text x="14" y="77" fill="#94a3b8" font-size="9.5">(no admin needed)</text>
     </g>
 
     <!-- Tech Stack Pill -->
     <g transform="translate(12, 485)">
       <rect width="146" height="20" rx="5" fill="#1e293b"/>
-      <text x="73" y="14" fill="#94a3b8" font-size="9" font-weight="600" text-anchor="middle">Python 3.12 • Tkinter • Tesseract</text>
+      <text x="73" y="14" fill="#94a3b8" font-size="9" font-weight="600" text-anchor="middle">AutoHotkey v2 • GDI+ • Local OCR</text>
     </g>
   </g>
 </svg>

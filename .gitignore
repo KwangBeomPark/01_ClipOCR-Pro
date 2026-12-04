@@ -35,6 +35,8 @@ UserSetting/
 # Local AI working notes
 AGENTS.md
 myAGENT.md
+AI_CODE_MAP.md
+.claude/
 
 # Enterprise configuration is maintained only in ../00_Registry
 ENTERPRISE_SUITE_REGISTRY_SPEC.md

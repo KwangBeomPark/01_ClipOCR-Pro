@@ -3,7 +3,7 @@
 # 📸 ClipOCR-Pro: Przechwytywanie ekranu, wielojęzyczny OCR i asystent tłumaczeń
 
 <p align="center">
-  <img src="./assets/clipocr_infographic.svg" width="950" alt="ClipOCR-Pro - Architektura techniczna i kluczowa wydajnosc">
+  <img src="./assets/clipocr_infographic.svg" width="950" alt="ClipOCR-Pro - Architektura techniczna i kluczowa wydajność">
 </p>
 
 > **Wygodne zrzuty dowodów · Lokalny OCR bez chmury · Szybkie tłumaczenia (PL/EN/KO)**
@@ -15,33 +15,34 @@ W codziennej pracy administracyjnej i finansowej pracownicy często tworzą zrzu
 ## Główne funkcje
 
 - **📸 Przechwytywanie obszaru ekranu**: Zaznacz dowolny obszar za pomocą skrótu klawiszowego i zachowaj go jako pływające okno referencyjne zawsze na wierzchu.
-- **🖍️ Szybkie adnotacje**: Dodawaj ramki, zakreślenia, strzałki, numerowane znaczniki, notatki tekstowe oraz mozaikę (zamazywanie) dla danych wrażliwych.
+- **🖍️ Szybkie adnotacje i Edit Tools**: Dodawaj ramki, zakreślenia, wygładzone strzałki, numerowane znaczniki, notatki tekstowe oraz mozaikę (zamazywanie) dla danych wrażliwych. W `Ustawienia → Edit Tools` dostosujesz wspólny lub osobny kolor narzędzi, grubość linii, promień znaczników oraz rozmiar i pogrubienie tekstu z podglądem na żywo.
 - **🌐 Tłumaczenie zaznaczonego tekstu**: Błyskawicznie tłumacz zaznaczony tekst przy użyciu skonfigurowanego przepływu pracy Google Translate.
 - **🖼️ Tłumaczenie obrazów**: Wysyłaj zrzuty do Tłumacza Obrazów Google w przypadku zagranicznych faktur, skanów i załączników.
 - **🔤 Lokalne OCR**: Wyodrębniaj tekst bezpośrednio z pływającego zrzutu bez wysyłania obrazu na zewnątrz. Tryb automatyczny używa lokalnego RapidOCR PP-OCRv5 (gdy zainstalowany) dla języka koreańskiego, Windows OCR dla języka polskiego, angielskiego i innych oraz opcjonalnie przenośnego Tesseract, a w oknie wyników pozwala przełączyć język OCR.
 - **📐 Zmiana rozmiaru i kopiowanie**: Dopasuj szerokość zrzutu (od 400 do 1600 px) przed wklejeniem do wiadomości e-mail lub raportu.
-- **📧 Szacowanie rozmiaru wiadomości Outlook Web**: Oszacuj rozmiar tworzonej wiadomości w MB na podstawie zawartości schowka oraz nagłówków.
+- **📧 Szacowanie rozmiaru wiadomości Outlook Web**: Oszacuj rozmiar tworzonej wiadomości w MB bez załączników na podstawie zawartości schowka oraz nagłówków.
 - **🖥️ Obsługa wielu monitorów**: Pełne wsparcie dla konfiguracji wielomonitorowych w środowisku biurowym.
 
 ---
 
 ## 🚀 Pobieranie i instalacja
 
-**ClipOCR-Pro** jest dostarczany jako wygodny instalator **One-Click Installer**.
+**ClipOCR-Pro** jest dostarczany jako wygodny instalator **One-Click Installer**, niewymagający uprawnień administratora (UAC).
 
 ### 📥 Dla użytkowników (Instalacja jednym kliknięciem)
 
 1. Przejdź do zakładki **[Releases](https://github.com/KwangBeomPark/01_ClipOCR-Pro/releases)** w repozytorium GitHub.
-2. Pobierz plik instalacyjny bieżącego wydania: **`App01_ClipOCR-Pro_Setup_vX.Y.Z.exe`** (wraz z towarzyszącym plikiem manifestu JSON i sumą kontrolną SHA-256).
-3. Uruchom pobrany plik instalacyjny (domyślna ścieżka instalacji: `%LOCALAPPDATA%\Programs\ClipOCR`, nie wymaga uprawnień administratora UAC).
-4. Po instalacji na pulpicie i w menu Start pojawi się skrót, a ikona aplikacji w zasobniku systemowym Windows (Tray) będzie gotowa do użycia.
+2. Pobierz plik instalacyjny bieżącego wydania: **`App01_ClipOCR-Pro_Setup_vX.Y.Z.exe`** (opcjonalny pakiet Full OCR ZIP dla administratorów pozostaje odrębnym pakietem lokalnym).
+3. Uruchom pobrany plik instalacyjny (domyślna ścieżka instalacji: `%LOCALAPPDATA%\Programs\ClipOCR`, bez uprawnień administratora UAC).
+4. Skrót w menu Start tworzony jest automatycznie (skrót na pulpicie można wybrać podczas instalacji), a ikona aplikacji w zasobniku systemowym Windows (Tray) będzie gotowa do użycia.
 
 ### 🛠️ Dla zaawansowanych użytkowników i programistów (Kompilacja ze źródeł)
 
-1. Zainstaluj [AutoHotkey v2](https://www.autohotkey.com/) wraz z Ahk2Exe.
+1. Zainstaluj [AutoHotkey v2](https://www.autohotkey.com/) wraz z Ahk2Exe (oraz Inno Setup 6 do utworzenia instalatora).
 2. Sklonuj to repozytorium na dysk lokalny.
-3. Uruchom `./scripts/build.ps1` w celu weryfikacji i przygotowania kompilacji.
-4. Publikacja wydań odbywa się zgodnie z procedurą opisaną w [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) z zachowaniem podpisu cyfrowego Authenticode oraz weryfikacji sum kontrolnych SHA-256.
+3. Uruchom `./scripts/build.ps1`, aby wykonać testy statyczne i przygotować kompilację w `dist/`. Przy włączonej funkcji Windows Smart App Control do lokalnej kompilacji bez podpisu użyj `-CertificateThumbprint '' -CertificatePath '' -SkipCompiledHealthCheck`.
+4. Opiekunowie przygotowują zweryfikowany, podpisany certyfikatem Certum (znacznik czasu RFC 3161) zestaw wydania przez `./scripts/release.ps1` z czystej gałęzi `main`, oddzielnie wysyłają zatwierdzony commit, a następnie publikują gotowy zestaw przez `./scripts/publish.ps1`. Przed publikacją należy zweryfikować czystą instalację, aktualizację działającej aplikacji, przerwanie przed podmianą przy zablokowanym pliku wykonywalnym (z zachowaniem dotychczasowej aplikacji i ustawień) oraz zachowanie ustawień po odinstalowaniu.
+5. Opcjonalny lokalny pakiet Full OCR ZIP można zbudować przez `./scripts/build.ps1 -TesseractDirectory C:\Approved\Tesseract` — szczegóły w [OCR Packaging](docs/OCR_PACKAGING.md).
 
 ---
 
@@ -53,21 +54,42 @@ W codziennej pracy administracyjnej i finansowej pracownicy często tworzą zrzu
 | `Win + CapsLock` | Tłumaczenie zaznaczonego tekstu (Google Translate) |
 | `Ctrl + Win + 0` w treści Outlook Web | Szacowanie rozmiaru wiadomości (MB) bez załączników |
 | Prawy przycisk myszy na pływającym oknie | Menu kontekstowe (tłumaczenie obrazu, adnotacje, kopiowanie, zapis, opcje) |
-| Prawy przycisk → `Wyodrębnij tekst (Lokalne OCR)` | Lokalne wyodrębnienie tekstu i otwarcie okna wyników z możliwością kopiowania |
+| Prawy przycisk → `Extract Text (Local OCR)` | Lokalne wyodrębnienie tekstu i otwarcie okna wyników z możliwością kopiowania |
 | Podwójne kliknięcie na oknie | Zminimalizuj / przywróć pływające okno |
 | `Ctrl + C` na oknie | Skopiuj obraz do schowka |
 | `Ctrl + 0` na oknie | Zapisz oryginalny rozmiar jako domyślny i skopiuj obraz |
+| `Ctrl + 1`–`Ctrl + 7` na oknie | Ustaw szerokość 400–1600 px i natychmiast skopiuj obraz |
+| `Ctrl + S` na oknie | Zapisz JPG lub PNG w wybranym folderze (domyślnie Pulpit) |
+| `Shift + Drag`, `Ctrl + Drag`, `Alt + Drag`, `Shift + Alt + Drag`, `Ctrl + Alt + Click`, `Shift + Ctrl + Click`, `Ctrl + Z` | Ramka, żółte zakreślenie, zielone zakreślenie, strzałka, znacznik numeru (1, 2, 3…), tekst, cofnięcie (style w `Ustawienia → Edit Tools`) |
+| Menu prawego przycisku → Arrow / Number Pin / Mosaic | Strzałka kierunkowa, automatycznie numerowany znacznik lub mozaika |
+| `Ctrl + ↑`, `Ctrl + ↓`, `Ctrl + ←`, `Ctrl + Esc` | Minimalizuj wszystkie, przywróć, wyrównaj kaskadowo, zamknij wszystkie |
+
+---
+
+## ⚙️ Ustawienia i aktualizacje
+
+Ustawienia użytkownika są zapisywane w pliku INI wewnątrz folderu `UserSetting`:
+
+```text
+%LOCALAPPDATA%\Programs\ClipOCR\UserSetting\config.ini
+```
+
+Obejmują one m.in. szerokość obrazu, format/jakość zapisu, obramowanie okna, style `Edit Tools` (kolory, grubość linii, promień znaczników, rozmiar i pogrubienie tekstu), folder zapisu, język tłumaczenia oraz silnik/języki lokalnego OCR. Zakładka `About` sprawdza najnowsze wydanie GitHub: po kliknięciu `Download & Update` uruchomienia ze źródeł oraz wydania bez możliwego do zweryfikowania zasobu Setup/EXE (z metadanymi rozmiaru i SHA-256; najpierw sprawdzany jest Setup, a w razie braku metadanych samodzielny EXE) otwierają stronę wydania. W pozostałych przypadkach po potwierdzeniu aplikacja pobiera zasób i zawsze weryfikuje rozmiar oraz sumę SHA-256 (dla Setup porównuje wbudowaną wersję, jeśli można ją odczytać; dla samodzielnego EXE wymaga zgodnej wersji) — nieudana weryfikacja po pobraniu wyświetla błąd bez instalacji, a po sukcesie uruchamiany jest zweryfikowany instalator Setup (lub pomocnik aktualizacji dla samodzielnego EXE).
 
 ---
 
 ## 🔒 Bezpieczeństwo i prywatność
 
-- Funkcja **Lokalnego OCR** przetwarza obrazy w całości na komputerze użytkownika bez przesyłania danych przez sieć.
-- Tłumaczenie zaznaczonego tekstu oraz tłumaczenie obrazów korzysta z usług Google Translate — należy zachować ostrożność przy poufnych danych firmowych.
-- Program nie wymaga uprawnień administratora i zapisuje swoje ustawienia w profilu użytkownika `%LOCALAPPDATA%`.
+- Funkcja **Lokalnego OCR** oraz przechwytywanie, adnotacje, kopiowanie i zapis działają całkowicie lokalnie bez wysyłania obrazów na zewnątrz.
+- Aplikacja nie pobiera w czasie działania żadnych zewnętrznych obrazów (ikona GitHub jest wbudowana w plik wykonywalny, a link wsparcia jest zwykłym tekstem).
+- Tłumaczenie zaznaczonego tekstu oraz tłumaczenie obrazów korzysta z usług Google Translate (przy pierwszym użyciu wyświetlane jest jednorazowe potwierdzenie) — należy zachować ostrożność przy poufnych danych firmowych.
+- Narzędzie **Mosaic** pozwala zamazać numery kont, nazwiska lub inne dane wrażliwe przed udostępnieniem zrzutu.
 
 ---
 
-## 📄 Licencja
+## 💻 Środowisko i licencja
 
-Ten projekt jest objęty licencją MIT. Szczegółowe informacje znajdują się w pliku [LICENSE](LICENSE).
+- **Środowisko**: Windows 10 / 11 (instalator Setup lub uruchomienie ze źródeł przez AutoHotkey v2) · **macOS**: nieobsługiwany
+- **Licencja**: MIT License ([LICENSE](LICENSE)). Zawiera bibliotekę GDI+ autorstwa Tariqa Portera (tic).
+
+Kopia zapasowa i przywracanie ustawień: [User Data Guide](docs/USER_DATA.md) · [Manage-UserData.ps1](scripts/Manage-UserData.ps1) · Mapa kodu: [CODE_MAP](docs/CODE_MAP.md)

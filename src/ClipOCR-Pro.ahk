@@ -3,6 +3,7 @@
 ; failure) instead of a dialog that would hang headless runs.
 #Warn VarUnset, StdOut
 #Warn Unreachable, StdOut
+#Warn LocalSameAsGlobal, StdOut
 ; Single-instance enforcement happens in ReplacePreviousInstance() for interactive launches only,
 ; so --health-check and --ocr-file never terminate a running tray instance.
 #SingleInstance Off
@@ -45,7 +46,6 @@ global ANNOTATION_TEXT_SIZE_DEFAULT := 14
 ; ── Global asset paths and initialization ──
 ; Keep app-owned temp files in a dedicated subfolder instead of the shared Temp root.
 global APP_TEMP_DIR := GetAppTempDir()
-global bmcBtnPath := APP_TEMP_DIR "\bmc_btn.png"
 global githubIconPath := ""
 
 ; Default runtime/setting globals initialized before CLI handlers (--health-check exits early at line 58).
@@ -260,7 +260,7 @@ EnsurePerMonitorDpiAwareness() {
 
 EnsurePerMonitorDpiAwareness()
 
-if !pToken := Gdip_Startup() {
+if !APP_GDIP_TOKEN := Gdip_Startup() {
     MsgBox "GDI+ failed to start."
     ExitApp
 }
@@ -268,9 +268,9 @@ if !pToken := Gdip_Startup() {
 OnExit AppCleanup
 
 AppCleanup(*) {
-    global pToken, TEMP_FILES
+    global APP_GDIP_TOKEN, TEMP_FILES
     try CleanupActiveOcrResources()
-    try Gdip_Shutdown(pToken)
+    try Gdip_Shutdown(APP_GDIP_TOKEN)
     try {
         for _, filePath in TEMP_FILES {
             if FileExist(filePath)
@@ -292,7 +292,6 @@ global MAIL_ENCODING_FACTOR := 1.37
 
 ; ── User settings: keep the Registry path name for backward compatibility ──
 global CLIP_WIDTH := 1000
-global COPY_OUTLINE_ENABLED := false
 global SAVE_IMAGE_FORMAT := "png" ; Ctrl+S output format: jpg or png
 global JPG_QUALITY := 90 ; Ctrl+S JPG save and size-estimate quality
 global TEXT_TRANSLATE_HOTKEY := "#CapsLock"
@@ -314,7 +313,6 @@ global ANNOTATION_MODE := ""
 global ANNOTATION_TARGET_HWND := 0
 global TEXT_SOURCE_LAST_HWND := 0
 global TEMP_FILES := []
-global ENABLE_BMC_AUTO_DOWNLOAD := false
 global UPDATE_CHECK_STATE := { status: "idle", latestVersion: "", releaseUrl: GITHUB_RELEASES_URL,
     downloadUrl: "", assetName: "", assetSize: 0, sha256: "", lastError: "", request: 0, startedTick: 0,
     statusCtrl: 0, detailCtrl: 0, updateBtn: 0, dashboardHwnd: 0 }
@@ -331,9 +329,6 @@ if TryReadLocalSetting("ClipboardWidth", &savedWidth)
     CLIP_WIDTH := NormalizeClipWidth(savedWidth)
 else
     CLIP_WIDTH := 1000
-
-; Copied and saved images do not add an outline; border styling applies only to floating clip windows.
-COPY_OUTLINE_ENABLED := false
 
 if TryReadLocalSetting("ClipBorderColor", &savedBorderColor)
     WINDOW_BORDER_COLOR := NormalizeClipBorderColor(savedBorderColor)
@@ -473,23 +468,6 @@ global ClipWins := Map()
 global RightClickedHwnd := 0
 global ClipMenu := Menu()
 
-; bmcBtnPath is defined with the global asset paths near the top of the script.
-
-; Do not auto-download external images by default in corporate security environments.
-if ENABLE_BMC_AUTO_DOWNLOAD
-    SetTimer(DownloadBmcButton, -100)
-
-DownloadBmcButton() {
-    global bmcBtnPath, APP_TEMP_DIR
-    if !FileExist(bmcBtnPath) {
-        try {
-            if !DirExist(APP_TEMP_DIR)
-                DirCreate(APP_TEMP_DIR)
-            Download("https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png", bmcBtnPath)
-        }
-    }
-}
-
 ; Google Image Translation submenu for target-language selection.
 global ImgTransMenu := Menu()
 
@@ -564,8 +542,8 @@ ClipMenu.Add("⚙️ 14. Clipboard Width", WidthMenu)
 
 ; 15. Persisted image format/quality preset submenu
 global ImagePresetMenu := Menu()
-for presetIndex, preset in GetImageSavePresetOptions()
-    ImagePresetMenu.Add(preset.label, BindImageSavePreset(presetIndex))
+for initPresetIndex, initPreset in GetImageSavePresetOptions()
+    ImagePresetMenu.Add(initPreset.label, BindImageSavePreset(initPresetIndex))
 UpdateImageSavePresetMenu()
 ClipMenu.Add("🖼️ 15. Image Quality && Size", ImagePresetMenu)
 ClipMenu.Add() ; Separator
@@ -705,15 +683,6 @@ NormalizeClipWidth(value) {
             return allowed
     }
     return 1000
-}
-
-NormalizeCopyOutline(value) {
-    value := Trim(String(value))
-    if (value == "0")
-        return false
-    if (value == "1")
-        return true
-    return false
 }
 
 NormalizeJpegQuality(value) {
@@ -1472,11 +1441,6 @@ WaitForClipboardChange(sequenceBefore, timeoutSeconds) {
         Sleep(25)
     }
     return false
-}
-
-ClipboardHasHtmlFormat() {
-    htmlFormat := DllCall("RegisterClipboardFormat", "Str", "HTML Format", "UInt")
-    return htmlFormat && DllCall("IsClipboardFormatAvailable", "UInt", htmlFormat)
 }
 
 ShowTimedTooltip(message, durationMs := 5000) {
@@ -3793,7 +3757,7 @@ CopyBitmapToClipboard(pBitmap, settingsSaved := true) {
         if !pBitmap
             throw Error("Invalid bitmap")
 
-        pOutput := CreateOutputBitmap(pBitmap, CLIP_WIDTH, false)
+        pOutput := CreateOutputBitmap(pBitmap, CLIP_WIDTH)
         if !pOutput
             throw Error("Could not prepare image")
 
@@ -3823,7 +3787,7 @@ SaveBitmapToDesktop(pBitmap) {
     try {
         if !pBitmap
             throw Error("Invalid bitmap")
-        pOutput := CreateOutputBitmap(pBitmap, CLIP_WIDTH, false)
+        pOutput := CreateOutputBitmap(pBitmap, CLIP_WIDTH)
         if !pOutput
             throw Error("Could not prepare image")
         TodayDate := FormatTime(, "yyyy-MM-dd_HHmmss")
@@ -4824,8 +4788,8 @@ MenuHandler(ItemName, ItemPos, MyMenu) {
     }
 }
 
-; ── Shared resize and optional-outline pipeline for clipboard/save output ──
-CreateOutputBitmap(pBitmap, targetWidth, addOutline) {
+; ── Shared resize pipeline for clipboard/save output ──
+CreateOutputBitmap(pBitmap, targetWidth) {
     if !pBitmap
         return 0
     w := Gdip_GetImageWidth(pBitmap)
@@ -4836,7 +4800,7 @@ CreateOutputBitmap(pBitmap, targetWidth, addOutline) {
     targetWidth := NormalizeClipWidth(targetWidth)
     outputW := targetWidth == 0 ? w : targetWidth
     outputH := Max(1, Round(h * outputW / w))
-    if (outputW == w && outputH == h && !addOutline)
+    if (outputW == w && outputH == h)
         return Gdip_CloneBitmapArea(pBitmap, 0, 0, w, h)
 
     pNew := Gdip_CreateBitmap(outputW, outputH)
@@ -4857,17 +4821,6 @@ CreateOutputBitmap(pBitmap, targetWidth, addOutline) {
         return 0
     }
     DllCall("gdiplus\GdipSetPixelOffsetMode", "UPtr", pGraphics, "Int", 0)
-
-    if addOutline {
-        pPen := Gdip_CreatePen("0xFF000000", 1)
-        if !pPen {
-            Gdip_DeleteGraphics(pGraphics)
-            Gdip_DisposeImage(pNew)
-            return 0
-        }
-        Gdip_DrawRectangle(pGraphics, pPen, 0, 0, outputW - 1, outputH - 1)
-        Gdip_DeletePen(pPen)
-    }
     Gdip_DeleteGraphics(pGraphics)
     return pNew
 }
@@ -4940,15 +4893,6 @@ SetClipWidth(width) {
     CLIP_WIDTH := width
     UpdateWidthMenu()
     return saved
-}
-
-SetCopyOutline(enabled) {
-    global COPY_OUTLINE_ENABLED, REG_PATH
-    value := enabled ? true : false
-    if !SafeRegWriteString(value ? 1 : 0, REG_PATH, "CopyOutline")
-        return false
-    COPY_OUTLINE_ENABLED := value
-    return true
 }
 
 GetClipBorderColorOptions() {
@@ -5574,14 +5518,14 @@ ApplyImageSavePreset(presetIndex, showFeedback := true) {
     presets := GetImageSavePresetOptions()
     if (presetIndex < 1 || presetIndex > presets.Length)
         presetIndex := 1
-    preset := presets[presetIndex]
-    formatSaved := SetSaveImageFormat(preset.format)
-    qualitySaved := SetJpegQuality(preset.quality)
+    chosenPreset := presets[presetIndex]
+    formatSaved := SetSaveImageFormat(chosenPreset.format)
+    qualitySaved := SetJpegQuality(chosenPreset.quality)
     UpdateImageSavePresetMenu()
 
     if showFeedback {
         saveWarning := (formatSaved && qualitySaved) ? "" : "`r`n⚠️ Could not save this preset."
-        ToolTip("✅ Image preset: " preset.label saveWarning)
+        ToolTip("✅ Image preset: " chosenPreset.label saveWarning)
         SetTimer(() => ToolTip(), -3000)
     }
     return formatSaved && qualitySaved
@@ -5592,8 +5536,8 @@ UpdateImageSavePresetMenu() {
     if !IsObject(ImagePresetMenu)
         return
     presets := GetImageSavePresetOptions()
-    for _, preset in presets
-        try ImagePresetMenu.Uncheck(preset.label)
+    for _, presetOpt in presets
+        try ImagePresetMenu.Uncheck(presetOpt.label)
     selectedIndex := GetImageSavePresetIndex(SAVE_IMAGE_FORMAT, JPG_QUALITY)
     try ImagePresetMenu.Check(presets[selectedIndex].label)
 }
@@ -5964,10 +5908,10 @@ RenderGithubUpdateState() {
             UPDATE_CHECK_STATE.detailCtrl.Value := "Download is verified with GitHub's SHA-256 digest."
         } else if (UPDATE_CHECK_STATE.status == "manual_update") {
             UPDATE_CHECK_STATE.statusCtrl.Value := "Update available: v" UPDATE_CHECK_STATE.latestVersion
-            UPDATE_CHECK_STATE.detailCtrl.Value := "No verified EXE asset was found. Open the release page."
+            UPDATE_CHECK_STATE.detailCtrl.Value := "No verified update. Open the release page."
         } else if (UPDATE_CHECK_STATE.status == "downloading") {
             UPDATE_CHECK_STATE.statusCtrl.Value := "Downloading v" UPDATE_CHECK_STATE.latestVersion "..."
-            UPDATE_CHECK_STATE.detailCtrl.Value := "The app will restart after verification."
+            UPDATE_CHECK_STATE.detailCtrl.Value := "Verifying download before launching the update."
         } else if (UPDATE_CHECK_STATE.status == "current") {
             UPDATE_CHECK_STATE.statusCtrl.Value := "You're up to date"
             UPDATE_CHECK_STATE.detailCtrl.Value := "Current v" APP_VERSION "  •  Latest v" UPDATE_CHECK_STATE.latestVersion
@@ -6157,17 +6101,17 @@ ValidateDownloadedUpdate(filePath, releaseInfo) {
         return "The downloaded file size could not be verified."
     }
 
-    file := 0
+    fHandle := 0
     try {
-        file := FileOpen(filePath, "r")
+        fHandle := FileOpen(filePath, "r")
         header := Buffer(2, 0)
-        if (!IsObject(file) || file.RawRead(header, 2) != 2 || NumGet(header, 0, "UShort") != 0x5A4D)
+        if (!IsObject(fHandle) || fHandle.RawRead(header, 2) != 2 || NumGet(header, 0, "UShort") != 0x5A4D)
             return "The downloaded file is not a valid Windows executable."
     } catch {
         return "The downloaded executable could not be inspected."
     } finally {
-        if IsObject(file)
-            try file.Close()
+        if IsObject(fHandle)
+            try fHandle.Close()
     }
 
     isSetup := InStr(releaseInfo.assetName, "Setup") > 0
@@ -6197,7 +6141,7 @@ ValidateDownloadedUpdate(filePath, releaseInfo) {
 GetFileSha256(filePath) {
     hProvider := 0
     hHash := 0
-    file := 0
+    fHandle := 0
     if !DllCall("advapi32\CryptAcquireContextW", "Ptr*", &hProvider, "Ptr", 0, "Ptr", 0, "UInt", 24,
         "UInt", 0xF0000000)
         return ""
@@ -6205,12 +6149,12 @@ GetFileSha256(filePath) {
     try {
         if !DllCall("advapi32\CryptCreateHash", "Ptr", hProvider, "UInt", 0x800C, "Ptr", 0, "UInt", 0, "Ptr*", &hHash)
             return ""
-        file := FileOpen(filePath, "r")
-        if !IsObject(file)
+        fHandle := FileOpen(filePath, "r")
+        if !IsObject(fHandle)
             return ""
         chunk := Buffer(1024 * 1024, 0)
         Loop {
-            bytesRead := file.RawRead(chunk, chunk.Size)
+            bytesRead := fHandle.RawRead(chunk, chunk.Size)
             if !bytesRead
                 break
             if !DllCall("advapi32\CryptHashData", "Ptr", hHash, "Ptr", chunk.Ptr, "UInt", bytesRead, "UInt", 0)
@@ -6229,8 +6173,8 @@ GetFileSha256(filePath) {
     } catch {
         return ""
     } finally {
-        if IsObject(file)
-            try file.Close()
+        if IsObject(fHandle)
+            try fHandle.Close()
         if hHash
             DllCall("advapi32\CryptDestroyHash", "Ptr", hHash)
         if hProvider
@@ -6440,7 +6384,7 @@ SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, Bor
 }
 
 ShowDashboardDialog(initialTab := 1) {
-    global APP_NAME, APP_VERSION, DashboardHwnd, CLIP_WIDTH, WINDOW_BORDER_WIDTH, WINDOW_BORDER_COLOR, AUTO_CLIPBOARD, SAVE_IMAGE_FORMAT, JPG_QUALITY, TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_HOTKEY, TEXT_TRANSLATE_FONT_SIZE, IMAGE_TRANSLATE_LANGS, OCR_ENGINE, OCR_LANGUAGES, bmcBtnPath, ENABLE_BMC_AUTO_DOWNLOAD
+    global APP_NAME, APP_VERSION, DashboardHwnd, CLIP_WIDTH, WINDOW_BORDER_WIDTH, WINDOW_BORDER_COLOR, AUTO_CLIPBOARD, SAVE_IMAGE_FORMAT, JPG_QUALITY, TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_HOTKEY, TEXT_TRANSLATE_FONT_SIZE, IMAGE_TRANSLATE_LANGS, OCR_ENGINE, OCR_LANGUAGES
     global ANNOTATION_SYNC_COLOR, ANNOTATION_COMMON_COLOR, ANNOTATION_BOX_COLOR, ANNOTATION_ARROW_COLOR
     global ANNOTATION_NUMBER_BG_COLOR, ANNOTATION_TEXT_COLOR, ANNOTATION_BORDER_WIDTH
     global ANNOTATION_NUMBER_PIN_RADIUS, ANNOTATION_TEXT_FONT_SIZE, ANNOTATION_TEXT_BOLD
@@ -6924,14 +6868,8 @@ ShowDashboardDialog(initialTab := 1) {
     AbtPanel.Push(DashGui.Add("Text", "x195 y326 w550 h20 +BackgroundTrans cFFDD00", "☕ Support This Project"))
     AbtPanel.Push(DashGui.Add("Text", "x195 y350 w550 h28 +BackgroundTrans cE0E0E0", "If this tool helps reduce repetitive work, your support will encourage me to continue building more tools."))
 
-    if (ENABLE_BMC_AUTO_DOWNLOAD && FileExist(bmcBtnPath)) {
-        BmcPic := DashGui.Add("Picture", "x382 y378 w176 h36 +BackgroundTrans", bmcBtnPath)
-        BmcPic.OnEvent("Click", (*) => Run("https://www.buymeacoffee.com/KBPark_Bob"))
-        AbtPanel.Push(BmcPic)
-    } else {
-        BmcLink := DashGui.Add("Link", "x195 y382 w550 h28 Center Background2D2D35 cYellow", '<a href="https://www.buymeacoffee.com/KBPark_Bob">☕ Click here to Support</a>')
-        AbtPanel.Push(BmcLink)
-    }
+    BmcLink := DashGui.Add("Link", "x195 y382 w550 h28 Center Background2D2D35 cYellow", '<a href="https://www.buymeacoffee.com/KBPark_Bob">☕ Click here to Support</a>')
+    AbtPanel.Push(BmcLink)
 
     AttachGithubUpdateControls(UpdateStatusText, UpdateDetailText, ViewUpdateBtn, DashGui.Hwnd)
     CheckUpdateBtn.OnEvent("Click", (*) => StartGithubUpdateCheck(true))
@@ -7201,8 +7139,6 @@ DisableStartup() {
 }
 
 ; ── Manual dialog ──
-global ManualHwnd := 0
-
 ShowManualDialog() {
     global ManualHwnd, MANUAL_LANG, REG_PATH
 
@@ -7305,7 +7241,7 @@ GetManualText(lang) {
     if (lang == "ko") {
         return "
         (
-            📖 ScreenClip Tool 사용 설명서
+            📖 ClipOCR-Pro 사용 설명서
             ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
             
             🚀 빠른 시작
@@ -7366,17 +7302,17 @@ GetManualText(lang) {
             • 파일 저장 프리셋: PNG(Doc/Pic 100%), JPG 90%(Doc 83%·Pic 70%), JPG 80%(65%·50%), JPG 70%(50%·35%)
             • 플로팅 캡처 창 테두리: General 탭에서 색상(6종) 및 두께(1~5px) 선택
             • 저장 폴더(Ctrl+S): General 탭에서 이미지 저장 위치 선택 (기본: 바탕화면)
-            • About 탭: GitHub 최신 버전 확인, 검증된 EXE 다운로드 및 자동 재시작
+            • About 탭: GitHub 최신 버전 확인 및 검증된 설치 파일(Setup/EXE) 다운로드·실행
             • 번역 단축키: Win+CapsLock 등 5가지 옵션
             • 번역 결과 언어: 한국어, 영어, 폴란드어 등 유럽 언어 49개 지원
-            • 로컬 OCR: Auto/Windows/Tesseract 엔진 및 BCP 47 언어 순서 설정
+            • 로컬 OCR: Auto/RapidOCR/Windows/Tesseract 엔진 및 BCP 47 언어 순서 설정
         )"
     }
 
     if (lang == "pl") {
         return "
         (
-            📖 ScreenClip Tool — Instrukcja obsługi
+            📖 ClipOCR-Pro — Instrukcja obsługi
             ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
             
             🚀 Szybki start
@@ -7435,17 +7371,17 @@ GetManualText(lang) {
             • Rozmiar obrazu: oryginalny lub szerokość 400~1600 px
             • Ustawienie zapisu: PNG 100% lub JPG 90/80/70% z szacunkami Doc/Pic
             • Obramowanie pływającego okna: wybór koloru (6 opcji) i grubości (1~5 px) na karcie General
-            • Karta About: sprawdzanie, pobieranie i instalacja aktualizacji GitHub
+            • Karta About: sprawdzanie aktualizacji GitHub i uruchamianie zweryfikowanego instalatora (Setup/EXE)
             • Skrót do tłumaczenia: 5 opcji
             • Język tłumaczenia: 49 języków europejskich
-            • Lokalny OCR: wybór silnika Auto/Windows/Tesseract i kolejności języków
+            • Lokalny OCR: wybór silnika Auto/RapidOCR/Windows/Tesseract i kolejności języków
         )"
     }
 
     if (lang == "de") {
         return "
         (
-            📖 ScreenClip Tool — Benutzerhandbuch
+            📖 ClipOCR-Pro — Benutzerhandbuch
             ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
             
             🚀 Schnellstart
@@ -7504,17 +7440,17 @@ GetManualText(lang) {
             • Bildgröße: Originalgröße oder 400~1600 px Breite
             • Speicherprofil: PNG 100% oder JPG 90/80/70% mit Doc/Pic-Schätzwerten
             • Rahmen des schwebenden Aufnahmefensters: Farbe (6 Optionen) und Breite (1~5 px) unter General
-            • About-Tab: GitHub-Updates prüfen, herunterladen und installieren
+            • About-Tab: GitHub-Updates prüfen und verifizierten Installer (Setup/EXE) starten
             • Übersetzungs-Tastenkürzel: 5 Optionen
             • Übersetzungssprache: 49 europäische Sprachen
-            • Lokale OCR: Auto/Windows/Tesseract und Sprachreihenfolge auswählen
+            • Lokale OCR: Auto/RapidOCR/Windows/Tesseract und Sprachreihenfolge auswählen
         )"
     }
 
     if (lang == "fr") {
         return "
         (
-            📖 ScreenClip Tool — Manuel d'utilisation
+            📖 ClipOCR-Pro — Manuel d'utilisation
             ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
             
             🚀 Démarrage rapide
@@ -7573,17 +7509,17 @@ GetManualText(lang) {
             • Taille de l'image : originale ou largeur 400~1600 px
             • Profil : PNG 100 % ou JPG 90/80/70 % avec estimations Doc/Pic
             • Bordure de la fenêtre flottante : couleur (6 choix) et épaisseur (1~5 px) dans General
-            • Onglet About : vérifier, télécharger et installer les mises à jour GitHub
+            • Onglet About : vérifier les mises à jour GitHub et lancer l'installeur vérifié (Setup/EXE)
             • Raccourci de traduction : 5 options
             • Langue de traduction : 49 langues européennes
-            • OCR local : choix du moteur Auto/Windows/Tesseract et de l'ordre des langues
+            • OCR local : choix du moteur Auto/RapidOCR/Windows/Tesseract et de l'ordre des langues
         )"
     }
 
     if (lang == "es") {
         return "
         (
-            📖 ScreenClip Tool — Manual de usuario
+            📖 ClipOCR-Pro — Manual de usuario
             ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
             
             🚀 Inicio rápido
@@ -7642,17 +7578,17 @@ GetManualText(lang) {
             • Tamaño de imagen: original o ancho 400~1600 px
             • Perfil: PNG 100% o JPG 90/80/70% con estimaciones Doc/Pic
             • Borde de la ventana flotante: color (6 opciones) y grosor (1~5 px) en General
-            • Pestaña About: buscar, descargar e instalar actualizaciones de GitHub
+            • Pestaña About: buscar actualizaciones de GitHub y ejecutar el instalador verificado (Setup/EXE)
             • Atajo de traducción: 5 opciones
             • Idioma de traducción: 49 idiomas europeos
-            • OCR local: motor Auto/Windows/Tesseract y orden de idiomas
+            • OCR local: motor Auto/RapidOCR/Windows/Tesseract y orden de idiomas
         )"
     }
 
     ; Default: English
     return "
     (
-        📖 ScreenClip Tool — User Manual
+        📖 ClipOCR-Pro — User Manual
         ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         
         🚀 Quick Start
@@ -7713,9 +7649,9 @@ GetManualText(lang) {
         • File-save preset: PNG (Doc/Pic 100%), JPG 90% (Doc 83%·Pic 70%), JPG 80% (65%·50%), JPG 70% (50%·35%)
         • Floating capture window border: choose color (6 presets) and thickness (1~5 px) on General
         • Save folder (Ctrl+S): Choose the image save location on the General tab (default: Desktop)
-        • About tab: Check GitHub, download a verified EXE, install, and restart
+        • About tab: Check GitHub updates and launch the verified installer (Setup/EXE)
         • Translation hotkey: 5 options available
         • Translation language: 49 European languages supported
-        • Local OCR: choose Auto/Windows/Tesseract and the BCP 47 language order
+        • Local OCR: choose Auto/RapidOCR/Windows/Tesseract and the BCP 47 language order
     )"
 }

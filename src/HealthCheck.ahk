@@ -189,7 +189,7 @@ RunHealthCheckSuite(errors) {
 
 CheckSettingsSetterFailure() {
     global CONFIG_DIR, CONFIG_FILE, REG_PATH, SAVE_FOLDER, SAVE_FOLDER_SOURCE, AUTO_CLIPBOARD
-    global OCR_ENGINE, OCR_LANGUAGES, CLIP_WIDTH, COPY_OUTLINE_ENABLED, JPG_QUALITY
+    global OCR_ENGINE, OCR_LANGUAGES, CLIP_WIDTH, JPG_QUALITY
     global WINDOW_BORDER_COLOR, WINDOW_BORDER_WIDTH
     global SAVE_IMAGE_FORMAT, TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_FONT_SIZE
     oldDir := CONFIG_DIR
@@ -207,7 +207,6 @@ CheckSettingsSetterFailure() {
         OCR_ENGINE := "auto"
         OCR_LANGUAGES := "en-US"
         CLIP_WIDTH := 1200
-        COPY_OUTLINE_ENABLED := false
         WINDOW_BORDER_COLOR := "000000"
         WINDOW_BORDER_WIDTH := 1
         JPG_QUALITY := 90
@@ -225,8 +224,6 @@ CheckSettingsSetterFailure() {
             throw Error("OCR languages changed after failed persistence")
         if SetClipWidth(800) || CLIP_WIDTH != 1200
             throw Error("Clipboard width changed after failed persistence")
-        if SetCopyOutline(true) || COPY_OUTLINE_ENABLED
-            throw Error("Copy outline changed after failed persistence")
         if SetClipBorderColor("E53935") || WINDOW_BORDER_COLOR != "000000"
             throw Error("Clip border color changed after failed persistence")
         if SetClipBorderWidth(3) || WINDOW_BORDER_WIDTH != 1
@@ -1489,7 +1486,7 @@ CheckClipboardAndOutputQuality() {
         Gdip_FillRectangle(gSrc, bAccent, 8, 8, 24, 14)
         Gdip_DeleteGraphics(gSrc), gSrc := 0
 
-        outOrig := CreateOutputBitmap(src, 0, false)
+        outOrig := CreateOutputBitmap(src, 0)
         if (!outOrig || outOrig == src || Gdip_GetImageWidth(outOrig) != 64 || Gdip_GetImageHeight(outOrig) != 32)
             return false
         loop 32 {
@@ -1501,7 +1498,7 @@ CheckClipboardAndOutputQuality() {
             }
         }
 
-        outScaled := CreateOutputBitmap(src, 400, false)
+        outScaled := CreateOutputBitmap(src, 400)
         if (!outScaled || Gdip_GetImageWidth(outScaled) != 400 || Gdip_GetImageHeight(outScaled) != 200)
             return false
 

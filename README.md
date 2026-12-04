@@ -15,7 +15,7 @@ In routine administration, finance, and operations work, team members frequently
 ## Core Features
 
 - **📸 Screen Area Capture**: Capture any selected area with a hotkey and keep it as a floating always-on-top reference window.
-- **🖍️ Quick Annotation**: Mark captured images with customizable outline boxes, highlights, arrows, numbered pins, text notes, and mosaic masking for sensitive information.
+- **🖍️ Quick Annotation & Edit Tools**: Mark captured images with customizable outline boxes, highlights, anti-aliased arrows, numbered pins, text notes, and mosaic masking. Customize unified or per-tool colors, line width, pin radius, and text size/bold in `Settings → Edit Tools` with live preview.
 - **🌐 Selected Text Translation**: Translate selected text using the configured translation workflow.
 - **🖼️ Image Translation Workflow**: Send captured images to Google Image Translation when needed for email attachments, scanned documents, and overseas evidence.
 - **🔤 Local OCR**: Extract text from a floating capture without uploading the image. Auto mode uses offline local RapidOCR PP-OCRv5 (when installed) for Korean, Windows OCR for Polish/English/other languages and fallback, optional portable Tesseract, and lets you switch OCR languages inside the result popup.
@@ -27,28 +27,28 @@ In routine administration, finance, and operations work, team members frequently
 
 ## 🚀 Download & Quick Start
 
-**ClipOCR-Pro** is a **portable application**. It runs by double-clicking the executable and does not require a complex installation process.
+**ClipOCR-Pro** is distributed as a **one-click per-user installer** that installs cleanly without administrator (UAC) privileges.
 
-### 📥 For General Users (One-Click Portable Download)
+### 📥 For General Users (One-Click Installer)
 
 1. Go to the **[Releases](https://github.com/KwangBeomPark/01_ClipOCR-Pro/releases)** tab on the right side of the GitHub repository.
-2. Download the current release installer. From v1.6.2 its single name is **`App01_ClipOCR-Pro_Setup_vX.Y.Z.exe`**; previous releases retain their original asset names. The optional administrator-provided Full OCR ZIP stays a separate local/internal package.
-3. Unzip the file if needed, then double-click **`ClipOCR-Pro.exe`**.
-4. An icon will appear in the Windows system tray, and ClipOCR-Pro is ready to use.
+2. Download the current release installer: **`App01_ClipOCR-Pro_Setup_vX.Y.Z.exe`** (previous releases retain their original asset names; the optional administrator-provided Full OCR ZIP remains a separate local/internal package).
+3. Run the downloaded installer to install into `%LOCALAPPDATA%\Programs\ClipOCR` (no UAC admin prompt required).
+4. A Start Menu shortcut is created automatically (a Desktop shortcut is optional during installation), and the ClipOCR-Pro icon appears in the Windows system tray ready to use.
 
 If no release file is available yet, please build or run the source using AutoHotkey v2.
 
 ### 🛠️ For Power Users & Developers (Custom Build)
 
-1. Install [AutoHotkey v2](https://www.autohotkey.com/) with Ahk2Exe.
+1. Install [AutoHotkey v2](https://www.autohotkey.com/) with Ahk2Exe (and Inno Setup 6 to produce the Setup installer).
 2. Clone this repository and customize the source as needed.
-3. Run `./scripts/build.ps1`. It performs source and compiled health checks, then writes the installer, SHA-256 list, and build manifest to `dist/`. It never commits, pushes, tags, or publishes. On a PC where Windows Smart App Control is turned on, a freshly built executable cannot run its compiled health check unless it is signed by a trusted CA (a self-signed test certificate does not help); the script checks before compiling whether the configured certificate chains to a trusted CA and stops early otherwise. For local development builds pass `-SkipCompiledHealthCheck` (recorded in the manifest, and `publish.ps1` refuses such builds); release builds signed with the release certificate run the check normally. Local output is restricted to build/, dist/ and out/; build.ps1 cannot write official release files.
-4. Maintainers first prepare the signed local set through `./scripts/release.ps1` from a reviewed clean `main`. Push that reviewed source commit separately, then run `./scripts/publish.ps1` to verify and upload the existing signed set. Publication never rebuilds, re-signs, commits, or pushes; a draft is verified before it becomes public. See [release checklist](RELEASE_CHECKLIST.md).
-5. If `./scripts/static-check.ps1` reports files that are not LF-normalized (older clones made with `core.autocrlf=true`), run `./scripts/normalize-eol.ps1`: it renormalizes committed CRLF files for you to commit and rewrites CRLF checkouts from the index, skipping any file with unstaged edits.
+3. Run `./scripts/build.ps1`. It runs source and compiled health checks, then writes the installer, SHA-256 list, and build manifest to `dist/`. It never commits, pushes, tags, or publishes. On a PC where Windows Smart App Control is enabled, an unsigned executable cannot run its compiled health check unless signed by a trusted CA; pass `-CertificateThumbprint '' -CertificatePath '' -SkipCompiledHealthCheck` for local unsigned development builds (`publish.ps1` refuses such builds). Local output is restricted to `build/`, `dist/`, and `out/`.
+4. Maintainers prepare a verified, Certum-signed local release set via `./scripts/release.ps1` from a clean `main`, push the reviewed commit separately, and publish that existing signed set via `./scripts/publish.ps1` (which verifies signatures, SHA-256, and commit provenance before publishing and never rebuilds, re-signs, commits, or pushes). Before publishing, verify fresh installation, upgrade over a running instance, abort-before-replace when the executable is locked (preserving the existing app and settings), and uninstall preserving user settings.
+5. If `./scripts/static-check.ps1` reports files that are not LF-normalized (older clones made with `core.autocrlf=true`), run `./scripts/normalize-eol.ps1` to renormalize line endings safely.
 
-`./scripts/build.ps1 -TesseractDirectory C:\Approved\Tesseract` additionally creates the Full ZIP after verifying `tesseract.exe`, `tessdata\kor.traineddata`, and `tessdata\eng.traineddata`. The repository and Light build never bundle or download an unofficial OCR binary. See [OCR packaging](docs/OCR_PACKAGING.md).
+`./scripts/build.ps1 -TesseractDirectory C:\Approved\Tesseract` additionally creates the optional local Full OCR ZIP after verifying `tesseract.exe`, `tessdata\kor.traineddata`, and `tessdata\eng.traineddata`. The repository and Light installer never bundle or download an unofficial OCR binary. See [OCR packaging](docs/OCR_PACKAGING.md).
 
-Release signing selects the code-signing certificate from the Windows certificate store by SHA-1 thumbprint (`CLIPOCR_SIGN_CERT_THUMBPRINT`). That is how card- or cloud-backed certificates such as Certum's Open Source Code Signing (card reader or SimplySign Desktop) are exposed: the private key never leaves the token. An RFC 3161 timestamp server is required (`CLIPOCR_TIMESTAMP_SERVER`, for Certum `http://time.certum.pl`) so signatures stay valid after the certificate expires. `signtool.exe` from the Windows SDK is used when available (`CLIPOCR_SIGNTOOL_PATH` overrides discovery) and produces an RFC 3161 timestamp; without it the build falls back to `Set-AuthenticodeSignature`, which can only apply a legacy Authenticode timestamp — the manifest records which one was used (`timestampType`), so install the Windows SDK signing tools for release builds; `publish.ps1` refuses official releases whose timestamp is not RFC 3161; the former waiver is rejected. A PFX file (`CLIPOCR_SIGN_CERT_PATH` + `CLIPOCR_SIGN_CERT_PASSWORD`) is accepted only as a development fallback for self-signed test certificates. The build resolves the certificate, timestamp server, and signing tool before compiling; a card or cloud token that is not connected fails at the signing step with instructions for reconnecting it. `publish.ps1` additionally requires the signer to be issued by the release CA (pattern `CN=Certum Code Signing*`, override with `CLIPOCR_RELEASE_SIGNER_ISSUER`) and rejects self-issued certificates; official publication requires a valid timestamped signature; unsigned waivers are rejected. Signed releases are built and verified in a unique stage before promotion; the previous official directory is retained in build/release-history.
+Release signing selects the code-signing certificate from the Windows certificate store by SHA-1 thumbprint (`CLIPOCR_SIGN_CERT_THUMBPRINT`) and requires an RFC 3161 timestamp server (`CLIPOCR_TIMESTAMP_SERVER`, for Certum `http://time.certum.pl`) using `signtool.exe` (`CLIPOCR_SIGNTOOL_PATH`). `publish.ps1` requires a valid RFC 3161 timestamped signature issued by the release CA (`CN=Certum Code Signing*`, override via `CLIPOCR_RELEASE_SIGNER_ISSUER`) and rejects self-signed or unsigned builds. Signed releases are built and verified in a unique stage before promotion, and previous official outputs are preserved in `build/release-history`.
 
 ---
 
@@ -64,10 +64,6 @@ Release signing selects the code-signing certificate from the Windows certificat
 ---
 
 ## 📖 User Guide
-
-<p align="center">
-  <img src="./assets/manual1.png" width="900" alt="ClipOCR-Pro Manual Infographic">
-</p>
 
 ✔ **Capture Window**: Capture a selected screen area and keep it as an always-on-top floating image.  
 ✔ **Annotation**: Add customizable outline boxes, highlights, arrows, numbered pins, text notes, and mosaic masking to captured images.  
@@ -100,7 +96,7 @@ Release signing selects the code-signing certificate from the Windows certificat
 
 ---
 
-## ⚙️ Settings Storage
+## ⚙️ Settings Storage & Updates
 
 ClipOCR-Pro stores per-user configuration data in an INI file inside its `UserSetting` subfolder (legacy values under `HKCU\Software\ScreenClipTool` are migrated automatically on first launch).
 
@@ -108,21 +104,22 @@ ClipOCR-Pro stores per-user configuration data in an INI file inside its `UserSe
 %LOCALAPPDATA%\Programs\ClipOCR\UserSetting\config.ini
 ```
 
-Current settings include clipboard image size, automatic clipboard copy, file-save preset, floating clip window border (color and thickness), save folder, translation options, local OCR engine/languages, UI language, and the one-time translation consent flag. Auto OCR defaults to `ko-KR,en-US`: when Korean is primary it tries local RapidOCR PP-OCRv5 → Windows OCR → portable Tesseract → remaining fallback languages; for other primary languages it tries Windows OCR → portable Tesseract → RapidOCR → remaining fallback languages. App-local settings always take precedence over managed Suite defaults.
+Current settings include clipboard image size, automatic clipboard copy, file-save preset, floating clip window border (color and thickness), `Edit Tools` annotation styles (unified/per-tool colors, line width, pin radius, text size and bold), save folder, translation options, local OCR engine/languages, UI language, and the one-time translation consent flag. Auto OCR defaults to `ko-KR,en-US`: when Korean is primary it tries local RapidOCR PP-OCRv5 → Windows OCR → portable Tesseract → remaining fallback languages; for other primary languages it tries Windows OCR → portable Tesseract → RapidOCR → remaining fallback languages. App-local settings always take precedence over managed Suite defaults.
 
 When an administrator enables the optional `PL_Suite\ClipOCR` integration, ClipOCR-Pro can read managed defaults for capture behavior and the explicit `Ctrl + S` save folder. Existing values under the app-owned path above always win, and the Suite registry is never written by the app. Translation consent remains app-local. Managed folders are never used to save captures automatically.
 
-Opening the About tab checks the latest GitHub release. `Download & Update` is enabled only when a newer version exists. After confirmation, the compiled app downloads the official EXE to a staging folder, verifies its GitHub-provided size and SHA-256 digest plus its embedded version, replaces the current app, and restarts. Save or copy any open capture windows first. Source runs and releases without a verifiable EXE fall back to the release page. Unhandled runtime errors are appended to `%TEMP%\ClipOCR-Pro\error.log` (rolled over at 256 KB; message, source location and call stack only) so they can be attached to a support request.
+Opening the About tab checks the latest GitHub release. `Download & Update` is enabled only when a newer version exists. When clicked, running from source or a release with no downloadable Setup/EXE asset carrying GitHub verification metadata opens the release page instead. Otherwise, after confirmation, the compiled app downloads the selected asset (preferring a verifiable Setup installer and falling back to a verifiable standalone EXE) to a staging folder and always verifies its size and SHA-256 digest (comparing embedded version when readable for Setup, and requiring a matching embedded version for standalone EXE); if post-download verification fails, it shows an error without installing. On success, Setup updates launch the verified installer and exit, while standalone EXE updates replace the executable via the update helper and restart. Save or copy any open capture windows first. Unhandled runtime errors are appended to `%TEMP%\ClipOCR-Pro\error.log` (rolled over at 256 KB; message, source location, and call stack only) so they can be attached to a support request.
 
-Every push and pull request also runs repository policy checks and the Windows build workflow with checksum-pinned official AutoHotkey and Ahk2Exe tools. CI publishes test artifacts only; it has no release permission.
+Every push and pull request runs repository policy checks and the Windows build workflow with checksum-pinned official AutoHotkey and Ahk2Exe tools. CI publishes test artifacts only; it has no release permission.
 
-Recommended portable deployment structure:
+Standard installation layout:
 
 ```text
-Light: ClipOCR-Pro.exe
+Standard Installer:
+%LOCALAPPDATA%\Programs\ClipOCR\ClipOCR-Pro.exe
+%LOCALAPPDATA%\Programs\ClipOCR\UserSetting\config.ini
 
-Full:
-ClipOCR-Pro.exe
+Optional Local Full OCR Package (beside ClipOCR-Pro.exe):
 ocr\tesseract.exe
 ocr\tessdata\kor.traineddata
 ocr\tessdata\eng.traineddata
@@ -135,15 +132,15 @@ If a team needs shared defaults, deploy the separate `PL_Suite` registry contrac
 ## 🔐 Security & Privacy
 
 - ClipOCR-Pro runs locally on Windows.
-- Local OCR input and output stay on the PC. Windows OCR requires a matching installed Windows language; the Full package provides the approved `kor+eng` portable fallback for locked-down English Windows PCs.
+- Local OCR input and output stay on the PC. Windows OCR requires a matching installed Windows language; the optional local Full OCR package provides an approved `kor+eng` portable Tesseract fallback for locked-down English Windows PCs.
 - Local capture, annotation, copy, save, and resize actions are handled on the user's PC.
 - Outlook web mail estimates are calculated only from the local clipboard and do not send message content externally. Actual sent size may differ.
 - When translation features are used, selected text or images may be processed through external translation services such as Google Translate, depending on the configured workflow.
 - Before the first translation, a one-time consent notice is shown so users can confirm that no sensitive data is being sent to an external service.
-- In the default configuration, the app downloads no external images at runtime: the GitHub icon is a bundled asset, and the sponsor button auto-download is off by default — helpful on restricted corporate networks.
+- The app downloads no external images at runtime: the GitHub icon is bundled inside the executable and the support link uses plain text — safe on restricted corporate networks.
 - The Mosaic annotation tool can pixelate account numbers, names, or other sensitive areas before a capture is shared.
 - Avoid translating or storing passwords, API keys, personal credentials, confidential financial data, or highly sensitive documents through external services.
-- Review exported Registry settings before distributing them to colleagues, especially if they contain workflow-specific values.
+- Review exported settings before distributing them to colleagues, especially if they contain workflow-specific values.
 
 ---
 
@@ -159,7 +156,7 @@ ClipOCR-Pro reflects a hands-on approach: identify repetitive work, automate the
 
 ## 💻 Environment & License
 
-- **Environment**: Windows 10 / 11, AutoHotkey v2 runtime, or compiled standalone executable
+- **Environment**: Windows 10 / 11 (installed via Setup executable, or run from source with AutoHotkey v2)
 - **macOS**: Not supported
 - **License**: MIT License. Includes GDI+ wrapper by Tariq Porter (tic).
 
@@ -178,9 +175,4 @@ If this tool has helped reduce repetitive work or improved your productivity, yo
   </a>
 </p>
 
-
-Shared installation, settings, release goals, and current exceptions are documented in [Suite standardization](docs/SUITE_STANDARDIZATION.md).
-
-Release pipeline and remaining Windows checks: [Phase 2 review](docs/STANDARDIZATION_PHASE2_REVIEW.md).
-
-설정 위치·전체 백업·새 폴더 복원: [사용자 자료](docs/USER_DATA.md), [관리 도구](scripts/Manage-UserData.ps1). 공개 구조·대표 흐름: [CODE_MAP](docs/CODE_MAP.md).
+User settings backup & restore: [User Data Guide](docs/USER_DATA.md) · [Manage-UserData.ps1](scripts/Manage-UserData.ps1) · Architecture & code map: [CODE_MAP](docs/CODE_MAP.md)

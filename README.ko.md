@@ -15,7 +15,7 @@
 ## 핵심 기능 요약
 
 - **📸 화면 영역 캡처**: 원하는 화면 영역을 단축키로 캡처하고 항상 위에 떠 있는 참고 이미지로 활용합니다.
-- **🖍️ 빠른 주석 표시**: 캡처 이미지에 박스, 형광펜, 화살표, 번호 핀, 텍스트 주석을 추가하고, 모자이크로 민감정보를 가릴 수 있습니다.
+- **🖍️ 빠른 주석 표시 및 Edit Tools**: 캡처 이미지에 테두리 박스, 형광펜, 안티앨리어싱 화살표, 번호 핀, 텍스트 주석, 모자이크(민감정보 가리기)를 추가할 수 있습니다. `설정 → Edit Tools` 탭에서 일괄/개별 색상, 선 굵기, 번호 핀 반지름, 텍스트 크기·굵기를 실시간 미리보기와 함께 조정할 수 있습니다.
 - **🌐 선택 텍스트 번역**: 선택한 텍스트를 설정된 번역 워크플로우로 빠르게 번역합니다.
 - **🖼️ 이미지 번역 워크플로우**: 메일 첨부 이미지, 스캔 문서, 해외 증빙을 Google 이미지 번역 방식으로 확인할 수 있습니다.
 - **🔤 로컬 OCR**: 캡처 이미지를 외부로 전송하지 않고 글자를 추출합니다. Auto 모드는 한국어는 로컬 오프라인 RapidOCR PP-OCRv5(설치 시), 폴란드어·영어 등 기타 언어와 폴백은 Windows OCR을 우선 사용하며 필요 시 포터블 Tesseract로 보완하고, 결과 팝업에서 OCR 언어를 전환해 즉시 재인식할 수 있습니다.
@@ -32,23 +32,23 @@
 ### 📥 일반 사용자용 원클릭 다운로드 및 설치
 
 1. 깃허브 화면 우측의 **[Releases](https://github.com/KwangBeomPark/01_ClipOCR-Pro/releases)** 탭으로 이동합니다.
-2. 현재 릴리즈의 설치 파일을 다운로드합니다. 1.6.2부터 이름은 **`App01_ClipOCR-Pro_Setup_vX.Y.Z.exe`** 하나이며 이전 게시본의 파일명은 보존합니다. 새 버전의 서명·게시 준비는 [릴리즈 체크리스트](RELEASE_CHECKLIST.md)를 참고하세요.
+2. 현재 릴리즈의 설치 파일 **`App01_ClipOCR-Pro_Setup_vX.Y.Z.exe`**를 다운로드합니다. (이전 게시본의 파일명은 보존되며, 선택적 관리자용 Full OCR ZIP은 별도의 로컬/사내 패키지로 유지됩니다.)
 3. 다운로드한 설치 파일을 실행하여 설치를 완료합니다. (기본 설치 경로: `%LOCALAPPDATA%\Programs\ClipOCR`, 관리자 UAC 권한 불필요)
-4. 설치 즉시 바탕화면과 시작 메뉴에 바로가기가 생성되며, Windows 시스템 트레이에 아이콘이 표시되어 바로 사용할 수 있습니다.
+4. 시작 메뉴 바로가기가 자동 생성되며(바탕화면 바로가기는 설치 중 선택 가능), Windows 시스템 트레이에 아이콘이 표시되어 바로 사용할 수 있습니다.
 
 아직 릴리즈 파일이 등록되지 않은 경우, AutoHotkey v2로 소스 코드를 직접 실행하거나 빌드해 주세요.
 
 ### 🛠️ 파워 유저 및 개발자용 커스텀 빌드
 
-1. Ahk2Exe가 포함된 [AutoHotkey v2](https://www.autohotkey.com/)를 설치합니다.
+1. Ahk2Exe가 포함된 [AutoHotkey v2](https://www.autohotkey.com/)를 설치합니다(Setup 설치 파일 생성 시 Inno Setup 6 포함).
 2. 이 저장소를 Clone하고 필요한 소스를 수정합니다.
-3. `./scripts/build.ps1`을 실행합니다. 소스와 컴파일 EXE 자체 진단 후 `dist/`에 EXE, ZIP, SHA-256 목록, 빌드 매니페스트를 만듭니다. 이 명령은 커밋·푸시·태그·릴리즈를 수행하지 않습니다. Windows Smart App Control이 켜진 PC에서는 신뢰된 CA로 서명되지 않은 새 실행 파일(자체 서명 테스트 인증서 포함)이 컴파일 EXE 진단을 실행할 수 없으며, 스크립트는 컴파일 전에 설정된 인증서가 신뢰된 CA로 연결되는지 확인하고 그렇지 않으면 즉시 중단합니다. 로컬 개발 빌드는 `-SkipCompiledHealthCheck`를 지정하세요(매니페스트에 기록되며 `publish.ps1`은 그런 빌드를 거부합니다). 릴리즈 인증서로 서명한 빌드는 진단을 정상적으로 실행합니다.
-4. 유지관리자는 변경을 커밋하고 깨끗한 `main` 브랜치에서만 `./scripts/publish.ps1`로 배포합니다. 푸시와 변경 불가능한 GitHub 릴리즈 생성 직전에 확인하며 기존 버전을 덮어쓰지 않습니다.
-5. `./scripts/static-check.ps1`이 LF로 정규화되지 않은 파일을 보고하면(`core.autocrlf=true`로 만든 오래된 클론) `./scripts/normalize-eol.ps1`을 실행하세요. 커밋된 CRLF 파일은 인덱스에서 정규화해 커밋할 수 있게 하고, CRLF로 체크아웃된 파일은 인덱스 기준으로 다시 쓰며, 저장하지 않은 편집이 있는 파일은 건너뜁니다.
+3. `./scripts/build.ps1`을 실행합니다. 소스와 컴파일 EXE 자체 진단 후 `dist/`에 설치 파일, SHA-256 목록, 빌드 매니페스트를 만듭니다. 이 명령은 커밋·푸시·태그·릴리즈를 수행하지 않습니다. Windows Smart App Control이 켜진 PC에서는 신뢰된 CA로 서명되지 않은 새 실행 파일이 컴파일 진단을 실행할 수 없으므로, 로컬 무서명 개발 빌드는 `-CertificateThumbprint '' -CertificatePath '' -SkipCompiledHealthCheck`를 지정하세요(`publish.ps1`은 그런 빌드를 거부합니다). 로컬 출력은 `build/`, `dist/`, `out/`으로 제한됩니다.
+4. 유지관리자는 깨끗한 `main` 브랜치에서 `./scripts/release.ps1`으로 검증·Certum 서명된 로컬 배포본을 먼저 준비하고, 검수된 커밋을 별도로 푸시한 뒤 `./scripts/publish.ps1`로 기존 서명 배포본을 검증·게시합니다(`publish.ps1`은 재빌드·재서명·커밋·푸시를 수행하지 않습니다). 게시 전에는 신규 설치, 실행 중 업그레이드, 실행 파일 잠금 시 교체 전 중단(기존 앱·설정 보존), 제거 후 사용자 설정 보존을 확인합니다.
+5. `./scripts/static-check.ps1`이 LF로 정규화되지 않은 파일을 보고하면(`core.autocrlf=true`로 만든 오래된 클론) `./scripts/normalize-eol.ps1`을 실행해 줄바꿈을 안전하게 정규화하세요.
 
-`./scripts/build.ps1 -TesseractDirectory C:\Approved\Tesseract`를 실행하면 `tesseract.exe`, `tessdata\kor.traineddata`, `tessdata\eng.traineddata`를 검증한 뒤 Full ZIP도 만듭니다. 저장소와 Light 빌드는 출처가 검증되지 않은 OCR 실행 파일을 내려받거나 포함하지 않습니다. 자세한 내용은 [OCR 패키징 안내](docs/OCR_PACKAGING.md)를 참고하세요.
+`./scripts/build.ps1 -TesseractDirectory C:\Approved\Tesseract`를 실행하면 `tesseract.exe`, `tessdata\kor.traineddata`, `tessdata\eng.traineddata`를 검증한 뒤 선택적 로컬 Full OCR ZIP도 만듭니다. 저장소와 Light 설치본은 출처가 검증되지 않은 OCR 실행 파일을 내려받거나 포함하지 않습니다. 자세한 내용은 [OCR 패키징 안내](docs/OCR_PACKAGING.md)를 참고하세요.
 
-릴리즈 서명은 Windows 인증서 저장소의 코드서명 인증서를 SHA-1 지문(`CLIPOCR_SIGN_CERT_THUMBPRINT`)으로 선택합니다. Certum 오픈소스 코드서명(카드 리더기 또는 SimplySign Desktop)처럼 카드·클라우드에 보관되는 인증서는 이 방식으로만 사용할 수 있으며 개인키는 토큰 밖으로 나오지 않습니다. 인증서 만료 후에도 서명이 유효하도록 RFC 3161 타임스탬프 서버(`CLIPOCR_TIMESTAMP_SERVER`, Certum은 `http://time.certum.pl`)가 필수입니다. Windows SDK의 `signtool.exe`가 있으면 사용하며(`CLIPOCR_SIGNTOOL_PATH`로 경로 지정 가능) 이때 RFC 3161 타임스탬프가 적용됩니다. 없으면 `Set-AuthenticodeSignature`로 대체되는데 이 경로는 레거시 Authenticode 타임스탬프만 가능하므로(매니페스트의 `timestampType`에 기록됨) 정식 릴리즈 빌드에는 Windows SDK 서명 도구를 설치하세요. `publish.ps1`은 RFC 3161이 아닌 타임스탬프가 붙은 공식 빌드를 거부하며 기존 예외 옵션도 허용하지 않습니다. PFX 파일(`CLIPOCR_SIGN_CERT_PATH` + `CLIPOCR_SIGN_CERT_PASSWORD`)은 자체 서명 테스트 인증서를 위한 개발용 대체 경로로만 허용됩니다. 빌드는 컴파일 전에 인증서, 타임스탬프 서버, 서명 도구를 확인하며, 카드·클라우드 토큰이 연결되지 않은 경우 서명 단계에서 재연결 안내와 함께 실패합니다. `publish.ps1`은 추가로 서명자가 릴리즈 CA(기본 패턴 `CN=Certum Code Signing*`, `CLIPOCR_RELEASE_SIGNER_ISSUER`로 변경 가능)에서 발급되었는지 확인하고 자체 발급 인증서를 거부합니다. 공식 배포는 유효한 타임스탬프 서명이 필수이며 미서명 예외는 거부합니다. 고유한 스테이징에서 빌드·검증을 마친 뒤 공식 반영하며 이전 공식 폴더는 build/release-history에 보존합니다.
+릴리즈 서명은 Windows 인증서 저장소의 코드서명 인증서를 SHA-1 지문(`CLIPOCR_SIGN_CERT_THUMBPRINT`)으로 선택하며, Windows SDK의 `signtool.exe`(`CLIPOCR_SIGNTOOL_PATH`)와 RFC 3161 타임스탬프 서버(`CLIPOCR_TIMESTAMP_SERVER`, Certum은 `http://time.certum.pl`)가 필수입니다. `publish.ps1`은 릴리즈 CA(`CN=Certum Code Signing*`, `CLIPOCR_RELEASE_SIGNER_ISSUER`로 변경 가능)가 발급한 유효한 RFC 3161 타임스탬프 서명을 요구하며, 자체 서명·미서명 빌드를 거부합니다. 서명 릴리즈는 고유한 스테이징에서 검증된 뒤 공식 반영되며 이전 공식 배포본은 `build/release-history`에 보존됩니다.
 
 ---
 
@@ -65,12 +65,8 @@
 
 ## 📖 사용자 매뉴얼
 
-<p align="center">
-  <img src="./assets/manual1.png" width="900" alt="ClipOCR-Pro Manual Infographic">
-</p>
-
 ✔ **Capture Window**: 선택한 화면 영역을 캡처하고 항상 위에 떠 있는 이미지로 유지  
-✔ **Annotation**: 박스, 형광펜, 화살표, 번호 핀, 텍스트 주석, 모자이크(민감정보 가리기) 추가  
+✔ **Annotation**: 테두리 박스, 형광펜, 화살표, 번호 핀, 텍스트 주석, 모자이크(민감정보 가리기) 추가 (`Edit Tools`에서 색상·크기 조정)  
 ✔ **Translation**: 선택 텍스트 번역 및 외국어 이미지 번역 워크플로우 활용  
 ✔ **Copy / Save / Resize**: 앱 설정값에 따라 캡처 이미지를 복사, 저장, 리사이즈  
 ✔ **Window Management**: 단축키로 플로팅 창 최소화, 복원, 정렬, 크기 조정, 전체 닫기 수행
@@ -94,13 +90,13 @@
 | 플로팅 창에서 `Ctrl + 1`~`Ctrl + 7` | 가로 400~1600px로 설정하고 현재 이미지를 즉시 복사 |
 | 플로팅 창에서 `Ctrl + S` | 현재 가로폭·형식·품질 설정을 적용해 설정한 폴더에 JPG 또는 PNG 저장 (기본: 바탕화면) |
 | 우클릭 메뉴 → `Image Quality & Size` | PNG 또는 JPG 90/80/70 프리셋을 선택하고 다음 실행에도 마지막 선택 유지 |
-| 플로팅 창에서 `Shift + Drag`, `Ctrl + Drag`, `Alt + Drag`, `Ctrl + Z` | 빨간 박스, 노란 형광펜, 초록 형광펜, 실행 취소 |
+| 플로팅 창에서 `Shift + Drag`, `Ctrl + Drag`, `Alt + Drag`, `Shift + Alt + Drag`, `Ctrl + Alt + Click`, `Shift + Ctrl + Click`, `Ctrl + Z` | 테두리 박스, 노란 형광펜, 초록 형광펜, 화살표, 자동 증가 번호 핀, 텍스트 주석, 실행 취소 (`설정 → Edit Tools`에서 색상·선 굵기·핀 크기·글꼴 크기 조정) |
 | 우클릭 메뉴 → Arrow / Number Pin / Mosaic | 드래그 방향 화살표, 자동 증가 번호 핀, 드래그 영역 모자이크(민감정보 가리기) |
 | 플로팅 창에서 `Ctrl + ↑`, `Ctrl + ↓`, `Ctrl + ←`, `Ctrl + Esc` | 최소화, 원래 크기, 왼쪽 정렬, 전체 닫기 |
 
 ---
 
-## ⚙️ 설정 저장 방식
+## ⚙️ 설정 저장 방식 및 업데이트
 
 ClipOCR-Pro 설정값은 설치 폴더의 `UserSetting` 하위 폴더 내 INI 파일에 저장됩니다(기존 `HKCU\Software\ScreenClipTool` 레지스트리 값은 최초 실행 시 자동 마이그레이션됨).
 
@@ -108,21 +104,22 @@ ClipOCR-Pro 설정값은 설치 폴더의 `UserSetting` 하위 폴더 내 INI �
 %LOCALAPPDATA%\Programs\ClipOCR\UserSetting\config.ini
 ```
 
-현재 저장되는 주요 값은 클립보드 이미지 크기, 새 캡처 자동 복사, 파일 저장 프리셋, 플로팅 캡처 창 테두리(색상·두께), 저장 폴더, 번역 옵션, 로컬 OCR 엔진/언어, UI 언어, 번역 최초 1회 동의 여부입니다. OCR 기본값은 `Auto`, `ko-KR,en-US`이며 한국어 1차 요청 시 로컬 RapidOCR PP-OCRv5 → Windows OCR → 포터블 Tesseract → 다른 요청 Windows 언어 순으로, 그 외 언어는 Windows OCR → 포터블 Tesseract → RapidOCR → 다른 요청 Windows 언어 순으로 시도합니다. 앱 로컬 설정은 관리형 Suite 기본값보다 항상 우선합니다.
+현재 저장되는 주요 값은 클립보드 이미지 크기, 새 캡처 자동 복사, 파일 저장 프리셋, 플로팅 캡처 창 테두리(색상·두께), `Edit Tools` 주석 스타일(일괄/개별 색상, 선 굵기, 번호 핀 반지름, 텍스트 크기·굵기), 저장 폴더, 번역 옵션, 로컬 OCR 엔진/언어, UI 언어, 번역 최초 1회 동의 여부입니다. OCR 기본값은 `Auto`, `ko-KR,en-US`이며 한국어 1차 요청 시 로컬 RapidOCR PP-OCRv5 → Windows OCR → 포터블 Tesseract → 다른 요청 Windows 언어 순으로, 그 외 언어는 Windows OCR → 포터블 Tesseract → RapidOCR → 다른 요청 Windows 언어 순으로 시도합니다. 앱 로컬 설정은 관리형 Suite 기본값보다 항상 우선합니다.
 
 관리자가 선택형 `PL_Suite\ClipOCR` 연동을 활성화하면 캡처 동작과 사용자가 `Ctrl + S`로 명시 저장할 때의 기본 폴더를 중앙값에서 읽을 수 있습니다. 위 앱 전용 경로에 기존 값이 있으면 항상 우선하며, 앱은 Suite 레지스트리에 쓰지 않습니다. 번역 동의는 계속 앱 전용 경로에만 남고 중앙 폴더로 캡처를 자동 저장하지 않습니다.
 
-설정창 About 탭을 열면 GitHub 최신 릴리즈를 확인합니다. 새 버전이 있을 때만 `Download & Update` 버튼이 활성화됩니다. 사용자가 확인하면 공식 EXE를 임시 폴더에 다운로드하고, GitHub가 제공하는 파일 크기와 SHA-256 해시 및 실행 파일 버전을 검증한 뒤 현재 앱을 교체하고 재실행합니다. 업데이트 전에는 열려 있는 캡처 창을 저장하거나 복사해야 합니다. 소스 코드로 실행 중이거나 검증 가능한 EXE 자산이 없으면 릴리즈 페이지만 엽니다. 처리되지 않은 런타임 오류는 `%TEMP%\ClipOCR-Pro\error.log`에 기록되어(256 KB에서 교체, 메시지·소스 위치·호출 스택만 포함) 지원 요청 시 첨부할 수 있습니다.
+설정창 About 탭을 열면 GitHub 최신 릴리즈를 확인합니다. 새 버전이 있을 때만 `Download & Update` 버튼이 활성화됩니다. 버튼을 눌렀을 때 소스 실행 중이거나 GitHub 검증 메타데이터(크기·SHA-256)를 갖춘 다운로드 가능한 Setup/EXE 자산이 없으면 릴리즈 페이지를 엽니다. 검증 가능한 자산(Setup 우선, 조건 미충족 시 단독 EXE 후보 확인)이 있으면 사용자 확인 후 임시 폴더에 다운로드해 크기와 SHA-256 해시를 항상 검증하며(Setup은 내장 버전을 읽을 수 있을 때 비교, 단독 EXE는 내장 버전 일치 필수), 다운로드 후 검증에 실패하면 설치하지 않고 오류를 표시합니다. 검증을 통과하면 Setup 자산은 설치 프로그램을 실행하고 앱을 종료하며, 단독 EXE 자산은 업데이트 헬퍼로 교체·재실행합니다. 업데이트 전에는 열려 있는 캡처 창을 저장하거나 복사해야 합니다. 처리되지 않은 런타임 오류는 `%TEMP%\ClipOCR-Pro\error.log`에 기록되어(256 KB에서 교체, 메시지·소스 위치·호출 스택만 포함) 지원 요청 시 첨부할 수 있습니다.
 
 모든 push와 pull request는 저장소 정책 검사와 해시가 고정된 공식 AutoHotkey/Ahk2Exe 도구로 Windows 빌드를 수행합니다. CI는 시험 산출물만 제공하며 릴리즈 쓰기 권한은 없습니다.
 
-권장 포터블 배포 구조:
+표준 설치 구조:
 
 ```text
-Light: ClipOCR-Pro.exe
+표준 인스톨러 설치:
+%LOCALAPPDATA%\Programs\ClipOCR\ClipOCR-Pro.exe
+%LOCALAPPDATA%\Programs\ClipOCR\UserSetting\config.ini
 
-Full:
-ClipOCR-Pro.exe
+선택적 로컬 Full OCR 패키지 (ClipOCR-Pro.exe 옆):
 ocr\tesseract.exe
 ocr\tessdata\kor.traineddata
 ocr\tessdata\eng.traineddata
@@ -135,15 +132,15 @@ ocr\tessdata\eng.traineddata
 ## 🔐 보안 및 개인정보
 
 - ClipOCR-Pro는 Windows 로컬 환경에서 실행됩니다.
-- 로컬 OCR의 입력 이미지와 결과는 PC 밖으로 전송되지 않습니다. Windows OCR은 해당 Windows 언어가 설치되어 있어야 하며, Full 패키지는 한글 팩 설치가 제한된 영문 Windows PC를 위해 승인된 `kor+eng` 포터블 대체 엔진을 제공합니다.
+- 로컬 OCR의 입력 이미지와 결과는 PC 밖으로 전송되지 않습니다. Windows OCR은 해당 Windows 언어가 설치되어 있어야 하며, 선택적 로컬 Full OCR 패키지는 한글 팩 설치가 제한된 영문 Windows PC를 위해 승인된 `kor+eng` 포터블 Tesseract 대체 엔진을 제공합니다.
 - 로컬 캡처, 주석 표시, 복사, 저장, 리사이즈 기능은 사용자 PC에서 처리됩니다.
 - Outlook 웹메일 용량 추정은 로컬 클립보드에서만 계산하며 메일 내용을 외부로 전송하지 않습니다. 실제 발송 크기와는 차이가 있을 수 있습니다.
 - 번역 기능을 사용할 경우, 설정된 방식에 따라 선택 텍스트나 이미지가 Google Translate 등 외부 번역 서비스에서 처리될 수 있습니다.
 - 번역 최초 사용 시 외부 서비스 전송에 대한 동의 안내가 1회 표시되어, 민감정보가 포함되지 않았는지 먼저 확인할 수 있습니다.
-- 기본 구성에서는 실행 중 외부 이미지 다운로드가 없습니다. GitHub 아이콘은 번들 자산으로 포함되며, 후원 버튼 자동 다운로드는 기본 OFF입니다(회사 보안망 환경 고려).
+- 실행 중 외부 이미지를 다운로드하지 않습니다. GitHub 아이콘은 실행 파일에 내장되어 있으며 후원 안내는 텍스트 링크로 표시되어 회사 보안망 환경에서도 안전합니다.
 - 모자이크 주석 도구로 계좌번호, 이름 등 민감한 영역을 공유 전에 픽셀 처리할 수 있습니다.
 - 비밀번호, API Key, 개인 인증정보, 민감한 재무 데이터, 고도의 기밀 문서는 외부 번역 서비스에 입력하지 않는 것을 권장합니다.
-- 회사 정책상 Registry 배포를 사용할 경우, 배포 전에 업무 특화 설정이나 민감한 값이 포함되어 있는지 검토하세요.
+- 설정 파일을 동료에게 공유하기 전에 업무 특화 경로 등 민감한 값이 포함되어 있는지 검토하세요.
 
 ---
 
@@ -159,7 +156,7 @@ ClipOCR-Pro는 반복 업무를 직접 찾아내고, 실무 병목을 자동화�
 
 ## 💻 환경 및 라이선스
 
-- **지원 환경**: Windows 10 / 11, AutoHotkey v2 실행 환경 또는 컴파일된 단독 실행 파일
+- **지원 환경**: Windows 10 / 11 (Setup 인스톨러 설치 또는 AutoHotkey v2 소스 실행)
 - **macOS**: 미지원
 - **라이선스**: MIT License. GDI+ wrapper by Tariq Porter (tic)을 포함합니다.
 
@@ -178,9 +175,4 @@ ClipOCR-Pro는 반복 업무를 직접 찾아내고, 실무 병목을 자동화�
   </a>
 </p>
 
-
-공통 설치·설정·배포 정비의 기준과 현재 예외는 [6개 앱 공통 정비 기준](docs/SUITE_STANDARDIZATION.md)을 참고하세요.
-
-로컬 빌드는 build/dist/out 전용이며 공식 release 직접 쓰기를 차단합니다. 배포 절차와 남은 실제 Windows 검증은 [2단계 검수](docs/STANDARDIZATION_PHASE2_REVIEW.md)를 참고하세요.
-
-설정 위치·전체 백업·새 폴더 복원: [사용자 자료](docs/USER_DATA.md), [관리 도구](scripts/Manage-UserData.ps1). 공개 구조·대표 흐름: [CODE_MAP](docs/CODE_MAP.md).
+설정 위치·전체 백업·새 폴더 복원: [사용자 자료](docs/USER_DATA.md) · [관리 도구](scripts/Manage-UserData.ps1) · 공개 구조·대표 흐름: [CODE_MAP](docs/CODE_MAP.md)
