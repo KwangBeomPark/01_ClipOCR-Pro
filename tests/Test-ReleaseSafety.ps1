@@ -29,6 +29,7 @@ function Write-SuiteReleaseMetadata {
     $manifest | Add-Member -NotePropertyName signingMethod -NotePropertyValue 'store-signtool'
     $manifest | Add-Member -NotePropertyName timestampType -NotePropertyValue 'rfc3161'
     $manifest | Add-Member -NotePropertyName signerThumbprint -NotePropertyValue $script:signer
+    $manifest | Add-Member -NotePropertyName signedUninstaller -NotePropertyValue $true
     [IO.File]::WriteAllText($path, ($manifest | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
 }
 function Reset-Set {
@@ -75,6 +76,16 @@ try {
     $extraManifest.artifacts = @($extraManifest.artifacts) + @($extraManifest.artifacts[0])
     [IO.File]::WriteAllText($manifestPath, ($extraManifest | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
     Expect-Failure { Assert-SuiteRelease $stage $version $commit $digest } 'Duplicate installer metadata accepted.'
+    Reset-Set $stage
+    $unsignedUninstManifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    foreach ($badVal in @($false, 1, 'true', @($false), @())) {
+        $unsignedUninstManifest.signedUninstaller = $badVal
+        [IO.File]::WriteAllText($manifestPath, ($unsignedUninstManifest | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        Expect-Failure { Assert-SuiteRelease $stage $version $commit $digest } "Invalid signedUninstaller value ($badVal) accepted."
+    }
+    $unsignedUninstManifest.PSObject.Properties.Remove('signedUninstaller')
+    [IO.File]::WriteAllText($manifestPath, ($unsignedUninstManifest | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+    Expect-Failure { Assert-SuiteRelease $stage $version $commit $digest } 'Missing signedUninstaller provenance accepted.'
     Reset-Set $stage
     [IO.File]::WriteAllText((Join-Path $stage 'obsolete-alias.exe'), 'extra-public-file')
     Expect-Failure { Assert-SuiteRelease $stage $version $commit $digest } 'Unexpected public file accepted.'

@@ -128,6 +128,8 @@ function Assert-SuiteRelease {
         }
     }
     if ($manifest.compiledHealthCheck -ne 'passed' -or $manifest.signingMethod -ne 'store-signtool' -or $manifest.timestampType -ne 'rfc3161') { throw 'Official releases require compiled health checks and store-backed RFC3161 signing.' }
+    $signedUninstProp = $manifest.PSObject.Properties['signedUninstaller']
+    if ($null -eq $signedUninstProp -or -not ($signedUninstProp.Value -is [bool]) -or -not $signedUninstProp.Value) { throw 'Official releases require a signed Inno Setup inner engine and uninstaller (signedUninstaller=true).' }
     $expectedIssuer = if ($env:CLIPOCR_RELEASE_SIGNER_ISSUER) { $env:CLIPOCR_RELEASE_SIGNER_ISSUER } else { 'CN=Certum Code Signing*' }
     $signature = Get-AuthenticodeSignature -LiteralPath (Join-Path $Directory $names[0])
     if ($signature.SignerCertificate.Subject -eq $signature.SignerCertificate.Issuer -or $signature.SignerCertificate.Issuer -notlike $expectedIssuer -or $signature.SignerCertificate.Thumbprint -ne $manifest.signerThumbprint) { throw 'Unexpected or self-issued official signing certificate.' }

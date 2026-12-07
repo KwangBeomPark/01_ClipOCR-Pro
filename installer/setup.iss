@@ -2,7 +2,7 @@
 ; Standard Per-User installer for PL Suite applications (App01 ~ App10).
 
 #ifndef MyAppVersion
-#define MyAppVersion "1.7.6"
+#define MyAppVersion "1.7.7"
 #endif
 
 #ifndef MyAppExeSource
@@ -38,6 +38,11 @@ RestartApplications=no
 CloseApplicationsFilter=ClipOCR-Pro.exe
 VersionInfoVersion={#MyAppVersion}
 VersionInfoProductVersion={#MyAppVersion}
+#ifdef SignRelease
+SignTool=ClipOcrSign
+SignedUninstaller=yes
+SignedUninstallerDir={#MySignedUninstallerDir}
+#endif
 
 [Languages]
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"

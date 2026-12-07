@@ -417,22 +417,74 @@ if ($SkipCompiledHealthCheck) {
 }
 # Build Per-User Windows Installer using Inno Setup
 $artifactPaths = [System.Collections.Generic.List[string]]::new()
+$signedUninstaller = $false
 $iscc = Find-InnoSetupCompiler
 if ($null -ne $iscc) {
     Write-Host "  Building installer with Inno Setup ($iscc)..."
     $setupIssPath = Join-Path $repoRoot "installer\setup.iss"
-    $isccArgs = @("/DMyAppVersion=$version", "/DMyAppExeSource=$exePath", "/O$outputRoot", $setupIssPath)
-    $null = Invoke-NativeChecked $iscc $isccArgs "Inno Setup compilation"
     $setupExePath = Join-Path $outputRoot "App01_ClipOCR-Pro_Setup_v$version.exe"
     $legacySetup = Join-Path $outputRoot "ClipOCR-Setup.v$version.exe"
     if (Test-Path -LiteralPath $legacySetup) {
         Remove-Item -LiteralPath $legacySetup -Force -ErrorAction SilentlyContinue
     }
-    if (Test-Path -LiteralPath $setupExePath -PathType Leaf) {
-        if ($null -ne $signing) {
-            Invoke-FileSigning $setupExePath $signing "ClipOCR-Pro Setup" $TimestampServer -SkipTs:$SkipTimestamp -Hint $tokenHint
+    $signInnoComponents = ($null -ne $signing -and $signing.Method -eq "store-signtool" -and -not $SkipTimestamp)
+    if ($signInnoComponents) {
+        $uninstallerDir = Join-Path $repoRoot ("build\signed-uninstaller-" + [guid]::NewGuid().ToString("N"))
+        Assert-SuiteWorkspacePath $repoRoot $uninstallerDir
+        New-Item -ItemType Directory -Path $uninstallerDir -Force | Out-Null
+        $previousInnoTimestamp = $env:CLIPOCR_INNO_TIMESTAMP_SERVER
+        try {
+            $callbackScript = Join-Path $PSScriptRoot "sign-inno-component.ps1"
+            if (-not (Test-Path -LiteralPath $callbackScript -PathType Leaf)) {
+                throw "Inno Setup signing callback script is missing: $callbackScript"
+            }
+            # Pass TimestampServer via environment variable and escape literal '$' -> '$$' so Inno Setup SignTool never re-expands tokens like $q/$f/$p.
+            $env:CLIPOCR_INNO_TIMESTAMP_SERVER = $TimestampServer
+            $escCallback = $callbackScript.Replace('$', '$$')
+            $escSignTool = $signing.SignTool.Replace('$', '$$')
+            $escUninstDir = $uninstallerDir.Replace('$', '$$')
+            $machineFlag = if ($signing.Selector -contains "/sm") { " -UseMachineStore" } else { "" }
+            $callback = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File $q' + $escCallback + '$q -FilePath $f -CertificateThumbprint ' + $signing.Certificate.Thumbprint + ' -SignToolPath $q' + $escSignTool + '$q -UninstallerArchiveDirectory $q' + $escUninstDir + '$q' + $machineFlag
+            $isccArgs = @("/DMyAppVersion=$version", "/DMyAppExeSource=$exePath", "/DMySignedUninstallerDir=$uninstallerDir", "/DSignRelease", "/SClipOcrSign=$callback", "/O$outputRoot", $setupIssPath)
+            $null = Invoke-NativeChecked $iscc $isccArgs "Inno Setup compilation (signed inner engine and installer)" -FailureHint $tokenHint
+            $archivedUninstallers = @(Get-ChildItem -LiteralPath $uninstallerDir -File -Filter "*.exe")
+            if ($archivedUninstallers.Count -eq 0) {
+                throw "Signed Inno Setup inner engine / uninstaller archive is missing; SignTool callback did not run."
+            }
+            foreach ($uFile in $archivedUninstallers) {
+                $uSig = Assert-SuiteSignature $uFile.FullName
+                if ($uSig.signerThumbprint -ne $signing.Certificate.Thumbprint) {
+                    throw "Signed Inno Setup inner engine / uninstaller used an unexpected certificate: $($uFile.Name)"
+                }
+            }
+            if (-not (Test-Path -LiteralPath $setupExePath -PathType Leaf)) {
+                throw "Inno Setup did not create $setupExePath"
+            }
+            $setupSig = Assert-SuiteSignature $setupExePath
+            if ($setupSig.signerThumbprint -ne $signing.Certificate.Thumbprint) {
+                throw "Signed Inno Setup installer used an unexpected certificate: $setupExePath"
+            }
+            $signedUninstaller = $true
+            $artifactPaths.Add($setupExePath)
+        } finally {
+            if ($null -eq $previousInnoTimestamp) {
+                Remove-Item Env:CLIPOCR_INNO_TIMESTAMP_SERVER -ErrorAction SilentlyContinue
+            } else {
+                $env:CLIPOCR_INNO_TIMESTAMP_SERVER = $previousInnoTimestamp
+            }
+            if (Test-Path -LiteralPath $uninstallerDir) {
+                Remove-Item -LiteralPath $uninstallerDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
         }
-        $artifactPaths.Add($setupExePath)
+    } else {
+        $isccArgs = @("/DMyAppVersion=$version", "/DMyAppExeSource=$exePath", "/O$outputRoot", $setupIssPath)
+        $null = Invoke-NativeChecked $iscc $isccArgs "Inno Setup compilation"
+        if (Test-Path -LiteralPath $setupExePath -PathType Leaf) {
+            if ($null -ne $signing) {
+                Invoke-FileSigning $setupExePath $signing "ClipOCR-Pro Setup" $TimestampServer -SkipTs:$SkipTimestamp -Hint $tokenHint
+            }
+            $artifactPaths.Add($setupExePath)
+        }
     }
 } else {
     Write-Warning "Inno Setup compiler (ISCC.exe) was not found; installer build skipped."
@@ -482,6 +534,7 @@ foreach ($key in $signingRecord.Keys) {
     $manifest[$key] = $signingRecord[$key]
 }
 $manifest.compiledHealthCheck = $compiledHealthCheck
+$manifest.signedUninstaller = $signedUninstaller
 $manifest.fullOcrPackage = ($null -ne $portableOcrRoot)
 $manifest.portableOcrVersion = $portableOcrVersion
 $manifest.artifacts = @($artifactInfo)

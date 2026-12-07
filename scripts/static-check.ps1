@@ -23,6 +23,7 @@ foreach ($scriptPath in @(
     (Join-Path $PSScriptRoot "ReleaseSafety.ps1"),
     (Join-Path $PSScriptRoot "release.ps1"),
     (Join-Path $PSScriptRoot "sign_release.ps1"),
+    (Join-Path $PSScriptRoot "sign-inno-component.ps1"),
     (Join-Path $PSScriptRoot "normalize-eol.ps1"),
     (Join-Path $PSScriptRoot "build.ps1"),
     (Join-Path $PSScriptRoot "publish.ps1"),
@@ -207,6 +208,19 @@ Assert-Project ($buildText -notmatch (Get-NativeCallPattern 'git' 'push')) "Buil
 Assert-Project ($buildText -notmatch '(?im)(?:^|[=(&|;{]|Invoke-Native(?:Checked)?)\s*gh(?:\.exe)?(?:\s|$)') "Build script must not invoke gh."
 Assert-Project ($buildText -notmatch 'CLIPOCR_RAPIDOCR_DIR|Prepare-RapidOcrRuntime') "Build script must not reference CLIPOCR_RAPIDOCR_DIR or Prepare-RapidOcrRuntime."
 Assert-Project ($setupIssText -notmatch 'dist[/\\]ocr|DestDir:\s*"\{app\}\\ocr"') "Light installer script must not sweep dist\ocr into {app}\ocr."
+$setupIssNoComments = ($setupIssText -replace "`r`n", "`n" -split "`n" | Where-Object { $_ -notmatch '^\s*;' }) -join "`n"
+$setupSectionMatch = [regex]::Match($setupIssNoComments, '(?ms)^\s*\[Setup\]\s*$(.*?)(?=^\s*\[|\z)')
+$signBlockMatch = if ($setupSectionMatch.Success) { [regex]::Match($setupSectionMatch.Groups[1].Value, '(?ms)^\s*#ifdef\s+SignRelease\s*$(.*?)^\s*#endif\s*$') } else { $null }
+$signBlockBody = if ($null -ne $signBlockMatch -and $signBlockMatch.Success) { $signBlockMatch.Groups[1].Value } else { "" }
+Assert-Project ($signBlockBody -ne "" -and $signBlockBody -notmatch '(?m)^\s*#(?:if|ifdef|ifndef|else|elif)\b' -and $signBlockBody -match '(?m)^\s*SignTool\s*=\s*ClipOcrSign\s*$' -and $signBlockBody -match '(?m)^\s*SignedUninstaller\s*=\s*yes\s*$' -and $signBlockBody -match '(?m)^\s*SignedUninstallerDir\s*=\s*\{#MySignedUninstallerDir\}\s*$') "installer/setup.iss [Setup] must configure SignTool=ClipOcrSign, SignedUninstaller=yes, and SignedUninstallerDir={#MySignedUninstallerDir} directly inside an active #ifdef SignRelease block."
+Assert-Project (Test-Path -LiteralPath (Join-Path $PSScriptRoot "sign-inno-component.ps1") -PathType Leaf) "Inno Setup signing helper scripts/sign-inno-component.ps1 is missing."
+$buildAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot "build.ps1"), [ref]$null, [ref]$null)
+$signIfBranch = $buildAst.Find({ param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '$signInnoComponents' }, $true)
+$signBranchBlock = if ($null -ne $signIfBranch) { $signIfBranch.Clauses[0].Item2 } else { $null }
+$signIsccArgsAssign = if ($null -ne $signBranchBlock) { $signBranchBlock.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$isccArgs' }, $true) } else { $null }
+$signIsccCall = if ($null -ne $signBranchBlock) { $signBranchBlock.Find({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.CommandElements.Count -ge 3 -and $n.CommandElements[0].Extent.Text -eq 'Invoke-NativeChecked' -and $n.CommandElements[1].Extent.Text -eq '$iscc' -and $n.CommandElements[2].Extent.Text -eq '$isccArgs' }, $true) } else { $null }
+$signIsccArgTexts = if ($null -ne $signIsccArgsAssign) { @($signIsccArgsAssign.Right.FindAll({ param($n) $n -is [Management.Automation.Language.StringConstantExpressionAst] -or $n -is [Management.Automation.Language.ExpandableStringExpressionAst] }, $true) | ForEach-Object { $_.Extent.Text }) } else { @() }
+Assert-Project ($null -ne $signIsccCall -and ($signIsccArgTexts -contains '"/DSignRelease"') -and ($signIsccArgTexts -match '^"/DMySignedUninstallerDir=').Count -gt 0 -and ($signIsccArgTexts -match '^"/SClipOcrSign=').Count -gt 0) "Build script sign branch must pass /DSignRelease, /DMySignedUninstallerDir=, and /SClipOcrSign= in `$isccArgs to Invoke-NativeChecked `$iscc."
 Assert-Project ($publishText -notmatch (Get-NativeCallPattern 'git' '(?:commit|add)')) "Publish script must not create commits."
 Assert-Project (Test-Path -LiteralPath (Join-Path $repoRoot "docs\OCR_PACKAGING.md") -PathType Leaf) "OCR deployment guide is missing."
 
