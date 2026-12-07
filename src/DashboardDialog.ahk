@@ -17,9 +17,9 @@ SwitchDashboardPanel(tabIndex, tabBtns, panels) {
 }
 
 SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, BorderWidthCombo, initialBorderColor,
-    initialBorderWidth, AutoClipboardChk, initialAutoClipboard, FontSizeEdit, HotkeyCombo, LangCombo, LV_ImageLangs,
-    SaveFolderEdit, saveFolderChosen, OcrEngineCombo, initialOcrEngine, OcrLanguagesEdit, initialOcrLanguages,
-    annotationCfg := "") {
+    initialBorderWidth, OutputBorderChk, initialOutputBorder, AutoClipboardChk, initialAutoClipboard, FontSizeEdit,
+    HotkeyCombo, LangCombo, LV_ImageLangs, SaveFolderEdit, saveFolderChosen, OcrEngineCombo, initialOcrEngine,
+    OcrLanguagesEdit, initialOcrLanguages, annotationCfg := "") {
     global IMAGE_TRANSLATE_LANGS, REG_PATH
     ; Returns the list of settings that could not be saved (empty means everything succeeded).
     problems := []
@@ -76,6 +76,10 @@ SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, Bor
     }
     if borderChanged
         UpdateAllClipWinBorders()
+    if (!!OutputBorderChk.Value != !!initialOutputBorder) {
+        if !SetOutputImageBorder(OutputBorderChk.Value)
+            problems.Push("Output image border / 출력 이미지 테두리")
+    }
     if IsObject(annotationCfg) {
         if !SaveAnnotationSettings(annotationCfg)
             problems.Push("Edit tool style / 편집 도구 스타일")
@@ -111,7 +115,7 @@ SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, Bor
 }
 
 ShowDashboardDialog(initialTab := 1) {
-    global APP_NAME, APP_VERSION, DashboardHwnd, CLIP_WIDTH, WINDOW_BORDER_WIDTH, WINDOW_BORDER_COLOR, AUTO_CLIPBOARD, SAVE_IMAGE_FORMAT, JPG_QUALITY, TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_HOTKEY, TEXT_TRANSLATE_FONT_SIZE, IMAGE_TRANSLATE_LANGS, OCR_ENGINE, OCR_LANGUAGES
+    global APP_NAME, APP_VERSION, DashboardHwnd, CLIP_WIDTH, WINDOW_BORDER_WIDTH, WINDOW_BORDER_COLOR, OUTPUT_IMAGE_BORDER, AUTO_CLIPBOARD, SAVE_IMAGE_FORMAT, JPG_QUALITY, TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_HOTKEY, TEXT_TRANSLATE_FONT_SIZE, IMAGE_TRANSLATE_LANGS, OCR_ENGINE, OCR_LANGUAGES
     global ANNOTATION_SYNC_COLOR, ANNOTATION_COMMON_COLOR, ANNOTATION_BOX_COLOR, ANNOTATION_ARROW_COLOR
     global ANNOTATION_NUMBER_BG_COLOR, ANNOTATION_TEXT_COLOR, ANNOTATION_BORDER_WIDTH
     global ANNOTATION_NUMBER_PIN_RADIUS, ANNOTATION_TEXT_FONT_SIZE, ANNOTATION_TEXT_BOLD
@@ -125,7 +129,7 @@ ShowDashboardDialog(initialTab := 1) {
     }
 
     editPreviewToken := 0
-    DashGui := Gui("-Caption +AlwaysOnTop +ToolWindow +Border -DPIScale", APP_NAME " Settings")
+    DashGui := Gui("-Caption +AlwaysOnTop +ToolWindow +Border +OwnDialogs -DPIScale", APP_NAME " Settings")
     DashGui.BackColor := "1E1E24"
     DashGui.SetFont("s9", "Segoe UI")
 
@@ -195,25 +199,31 @@ ShowDashboardDialog(initialTab := 1) {
         GetClipBorderWidthLabels())
     GenPanel.Push(BorderWidthCombo)
 
+    initialOutputBorder := OUTPUT_IMAGE_BORDER
+    OutputBorderChk := DashGui.Add("CheckBox", "x180 y200 w580 h28 Background1E1E24 cCCCCCC" (OUTPUT_IMAGE_BORDER ? " Checked" : ""),
+        " Add solid border to copied && saved images (Clip Border style)")
+    GenPanel.Push(OutputBorderChk)
+
     initialAutoClipboard := AUTO_CLIPBOARD
-    AutoClipboardChk := DashGui.Add("CheckBox", "x180 y198 w380 h26 Background1E1E24 cCCCCCC" (AUTO_CLIPBOARD ? " Checked" : ""),
+    AutoClipboardChk := DashGui.Add("CheckBox", "x180 y232 w580 h28 Background1E1E24 cCCCCCC" (AUTO_CLIPBOARD ? " Checked" : ""),
         " Auto-copy new captures to clipboard")
     GenPanel.Push(AutoClipboardChk)
 
     ; Save location (Ctrl+S destination)
-    GenPanel.Push(DashGui.Add("Text", "x180 y236 w580 h1 Background3F3F46", ""))
-    lblSave := DashGui.Add("Text", "x180 y250 w580 h22 +BackgroundTrans cFFFFFF", "Save to File (Ctrl+S)")
+    GenPanel.Push(DashGui.Add("Text", "x180 y268 w580 h1 Background3F3F46", ""))
+    lblSave := DashGui.Add("Text", "x180 y280 w580 h22 +BackgroundTrans cFFFFFF", "Save to File (Ctrl+S)")
     lblSave.SetFont("s10 Bold")
     GenPanel.Push(lblSave)
-    GenPanel.Push(DashGui.Add("Text", "x180 y282 w110 h22 +BackgroundTrans cCCCCCC", "Save Folder"))
+    GenPanel.Push(DashGui.Add("Text", "x180 y312 w110 h22 +BackgroundTrans cCCCCCC", "Save Folder"))
     initialSaveFolder := GetSaveFolder()
     saveFolderChosen := false
-    SaveFolderEdit := DashGui.Add("Edit", "x295 y278 w305 h24 ReadOnly", initialSaveFolder)
+    SaveFolderEdit := DashGui.Add("Edit", "x295 y308 w305 h28 ReadOnly", initialSaveFolder)
     GenPanel.Push(SaveFolderEdit)
-    BrowseSaveBtn := DashGui.Add("Button", "x610 y277 w150 h26", "📁 Browse…")
+    BrowseSaveBtn := DashGui.Add("Button", "x610 y307 w150 h28", "📁 Browse…")
     GenPanel.Push(BrowseSaveBtn)
 
     BrowseSaveFolder(*) {
+        DashGui.Opt("+OwnDialogs")
         selected := DirSelect("*" GetSaveFolder(), 3, "Choose a folder to save captured images")
         if (selected != "") {
             SaveFolderEdit.Value := selected
@@ -222,17 +232,17 @@ ShowDashboardDialog(initialTab := 1) {
     }
     BrowseSaveBtn.OnEvent("Click", BrowseSaveFolder)
 
-    GenPanel.Push(DashGui.Add("Text", "x180 y320 w580 h1 Background3F3F46", ""))
+    GenPanel.Push(DashGui.Add("Text", "x180 y348 w580 h1 Background3F3F46", ""))
 
-    lbl2 := DashGui.Add("Text", "x180 y334 w580 h22 +BackgroundTrans cFFFFFF", "System Settings")
+    lbl2 := DashGui.Add("Text", "x180 y360 w580 h22 +BackgroundTrans cFFFFFF", "System Settings")
     lbl2.SetFont("s10 Bold")
     GenPanel.Push(lbl2)
-    GenPanel.Push(DashGui.Add("Text", "x180 y364 w580 h58 Background2A2D3C", ""))
+    GenPanel.Push(DashGui.Add("Text", "x180 y390 w580 h62 Background2A2D3C", ""))
     isStartup := IsStartupEnabled()
-    StartupChk := DashGui.Add("CheckBox", "x195 y372 w550 h24 Background2A2D3C cWhite" (isStartup ? " Checked" : ""), "  Run app when Windows starts")
+    StartupChk := DashGui.Add("CheckBox", "x195 y398 w550 h26 Background2A2D3C cWhite" (isStartup ? " Checked" : ""), "  Run app when Windows starts")
     StartupChk.SetFont("s10 Bold", "Segoe UI")
     GenPanel.Push(StartupChk)
-    GenPanel.Push(DashGui.Add("Text", "x198 y398 w540 h18 Background2A2D3C cA0A0A0", "Creates a Startup folder shortcut after Save and Close."))
+    GenPanel.Push(DashGui.Add("Text", "x198 y426 w540 h20 Background2A2D3C cA0A0A0", "Creates a Startup folder shortcut after Save and Close."))
 
     ; 2. Edit Tools Panel (Annotation colors, sizes, and live preview)
     EditPanel := []
@@ -555,31 +565,34 @@ ShowDashboardDialog(initialTab := 1) {
 
     AbtPanel.Push(DashGui.Add("Text", "x180 y90 w580 h20 +BackgroundTrans cGray", "Version " APP_VERSION " • Capture, Local OCR, Annotation & Translation"))
 
-    AbtPanel.Push(DashGui.Add("Text", "x180 y120 w580 h78 Background27272A", ""))
-    UpdateStatusText := DashGui.Add("Text", "x195 y133 w300 h22 +BackgroundTrans cFFFFFF", "Update status: Not checked")
+    AbtPanel.Push(DashGui.Add("Text", "x180 y120 w580 h140 Background27272A", ""))
+    UpdateStatusText := DashGui.Add("Text", "x195 y131 w300 h22 +BackgroundTrans cFFFFFF", "Update status: Not checked")
     UpdateStatusText.SetFont("s10 Bold", "Segoe UI")
-    UpdateDetailText := DashGui.Add("Text", "x195 y160 w300 h20 +BackgroundTrans cA0A0A0", "Current version: v" APP_VERSION)
-    CheckUpdateBtn := DashGui.Add("Button", "x505 y137 w105 h32", "Check Again")
-    ViewUpdateBtn := DashGui.Add("Button", "x610 y137 w135 h32 Disabled", "Download && Update")
+    UpdateDetailText := DashGui.Add("Text", "x195 y156 w300 h20 +BackgroundTrans cA0A0A0", "Current version: v" APP_VERSION)
+    CheckUpdateBtn := DashGui.Add("Button", "x505 y135 w105 h32", "Check Again")
+    ViewUpdateBtn := DashGui.Add("Button", "x610 y135 w135 h32 Disabled", "Download && Update")
+    AbtPanel.Push(DashGui.Add("Text", "x195 y181 w550 h1 Background3F3F46", ""))
+    UpdateNotesText := DashGui.Add("Text", "x195 y188 w550 h64 +BackgroundTrans cCCCCCC", "Click 'Check Again' to check GitHub for updates and release highlights.")
     AbtPanel.Push(UpdateStatusText)
     AbtPanel.Push(UpdateDetailText)
+    AbtPanel.Push(UpdateNotesText)
     AbtPanel.Push(CheckUpdateBtn)
     AbtPanel.Push(ViewUpdateBtn)
 
-    AbtPanel.Push(DashGui.Add("Text", "x180 y210 w580 h1 Background3F3F46", ""))
+    AbtPanel.Push(DashGui.Add("Text", "x180 y270 w580 h1 Background3F3F46", ""))
 
-    AbtPanel.Push(DashGui.Add("Text", "x180 y222 w580 h82 Background27272A", ""))
+    AbtPanel.Push(DashGui.Add("Text", "x180 y280 w580 h82 Background27272A", ""))
 
-    lbl6 := DashGui.Add("Text", "x195 y230 w550 h20 +BackgroundTrans cWhite", "👤 Developer Info")
+    lbl6 := DashGui.Add("Text", "x195 y288 w550 h20 +BackgroundTrans cWhite", "👤 Developer Info")
     lbl6.SetFont("s10 Bold")
     AbtPanel.Push(lbl6)
-    AbtPanel.Push(DashGui.Add("Text", "x195 y255 w430 h20 +BackgroundTrans cCCCCCC", "Kwang Beom Park (Bob)"))
-    AbtPanel.Push(DashGui.Add("Text", "x195 y278 w430 h20 +BackgroundTrans cA0A0A0", "A finance professional passionate about office automation and daily productivity."))
+    AbtPanel.Push(DashGui.Add("Text", "x195 y313 w430 h20 +BackgroundTrans cCCCCCC", "Kwang Beom Park (Bob)"))
+    AbtPanel.Push(DashGui.Add("Text", "x195 y336 w430 h20 +BackgroundTrans cA0A0A0", "A finance professional passionate about office automation and daily productivity."))
 
     githubLoaded := false
     if FileExist(githubIconPath) {
         try {
-            GithubPic := DashGui.Add("Picture", "x680 y238 w48 h48 +BackgroundTrans", githubIconPath)
+            GithubPic := DashGui.Add("Picture", "x680 y296 w48 h48 +BackgroundTrans", githubIconPath)
             GithubPic.OnEvent("Click", (*) => Run("https://github.com/KwangBeomPark"))
             AbtPanel.Push(GithubPic)
             githubLoaded := true
@@ -587,18 +600,18 @@ ShowDashboardDialog(initialTab := 1) {
     }
 
     if !githubLoaded {
-        GithubLink := DashGui.Add("Link", "x665 y255 w80 h30 Center Background27272A", '<a href="https://github.com/KwangBeomPark" id="github">GitHub</a>')
+        GithubLink := DashGui.Add("Link", "x665 y313 w80 h30 Center Background27272A", '<a href="https://github.com/KwangBeomPark" id="github">GitHub</a>')
         AbtPanel.Push(GithubLink)
     }
 
-    AbtPanel.Push(DashGui.Add("Text", "x180 y316 w580 h104 Background2D2D35", ""))
-    AbtPanel.Push(DashGui.Add("Text", "x195 y326 w550 h20 +BackgroundTrans cFFDD00", "☕ Support This Project"))
-    AbtPanel.Push(DashGui.Add("Text", "x195 y350 w550 h28 +BackgroundTrans cE0E0E0", "If this tool helps reduce repetitive work, your support will encourage me to continue building more tools."))
+    AbtPanel.Push(DashGui.Add("Text", "x180 y374 w580 h104 Background2D2D35", ""))
+    AbtPanel.Push(DashGui.Add("Text", "x195 y384 w550 h20 +BackgroundTrans cFFDD00", "☕ Support This Project"))
+    AbtPanel.Push(DashGui.Add("Text", "x195 y408 w550 h28 +BackgroundTrans cE0E0E0", "If this tool helps reduce repetitive work, your support will encourage me to continue building more tools."))
 
-    BmcLink := DashGui.Add("Link", "x195 y382 w550 h28 Center Background2D2D35 cYellow", '<a href="https://www.buymeacoffee.com/KBPark_Bob">☕ Click here to Support</a>')
+    BmcLink := DashGui.Add("Link", "x195 y440 w550 h28 Center Background2D2D35 cYellow", '<a href="https://www.buymeacoffee.com/KBPark_Bob">☕ Click here to Support</a>')
     AbtPanel.Push(BmcLink)
 
-    AttachGithubUpdateControls(UpdateStatusText, UpdateDetailText, ViewUpdateBtn, DashGui.Hwnd)
+    AttachGithubUpdateControls(UpdateStatusText, UpdateDetailText, ViewUpdateBtn, DashGui.Hwnd, UpdateNotesText)
     CheckUpdateBtn.OnEvent("Click", (*) => StartGithubUpdateCheck(true))
     ViewUpdateBtn.OnEvent("Click", DownloadAndInstallGithubUpdate)
 
@@ -666,9 +679,9 @@ ShowDashboardDialog(initialTab := 1) {
             textBold: AnnotTextBoldChk.Value ? true : false
         }
         problems := SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, BorderWidthCombo,
-            initialBorderColor, initialBorderWidth, AutoClipboardChk, initialAutoClipboard, FontSizeEdit,
-            HotkeyCombo, LangCombo, LV_ImageLangs, SaveFolderEdit, saveFolderChosen, OcrEngineCombo,
-            initialOcrEngine, OcrLanguagesEdit, initialOcrLanguages, editCfgToSave)
+            initialBorderColor, initialBorderWidth, OutputBorderChk, initialOutputBorder, AutoClipboardChk,
+            initialAutoClipboard, FontSizeEdit, HotkeyCombo, LangCombo, LV_ImageLangs, SaveFolderEdit,
+            saveFolderChosen, OcrEngineCombo, initialOcrEngine, OcrLanguagesEdit, initialOcrLanguages, editCfgToSave)
         if (problems.Length == 0) {
             ShowTimedTooltip("✅ All settings saved.", 1500)
             DestroyDash()
@@ -677,6 +690,7 @@ ShowDashboardDialog(initialTab := 1) {
             initialAutoClipboard := AUTO_CLIPBOARD
             initialBorderColor := WINDOW_BORDER_COLOR
             initialBorderWidth := WINDOW_BORDER_WIDTH
+            initialOutputBorder := OUTPUT_IMAGE_BORDER
             initialOcrEngine := OCR_ENGINE
             initialOcrLanguages := OCR_LANGUAGES
             saveFolderFailed := false

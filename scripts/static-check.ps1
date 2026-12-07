@@ -135,6 +135,22 @@ for ($index = 0; $index -lt $menuNumbers.Count; $index++) {
     Assert-Project ($menuNumbers[$index] -eq ($index + 1)) "Capture-menu numbering is out of sequence."
 }
 
+function Get-DirectMsgBoxCallCount {
+    param([string]$SourceText)
+    $norm = $SourceText -replace "`r`n", "`n"
+    # Strip block comments, line comments, and quoted strings so literals/comments never cause false matches or bypasses.
+    $stripped = [regex]::Replace($norm, '(?s)/\*.*?\*/', ' ')
+    $stripped = [regex]::Replace($stripped, '"(?:[^`"\n]|`.)*"|''(?:[^`''\n]|`.)*''', '""')
+    $stripped = [regex]::Replace($stripped, '(?m)(?:^|[ \t]);.*$', '')
+    return [regex]::Matches($stripped, '(?i)(?<![A-Za-z0-9_.])MsgBox(?:\s*\(|\s+[^=\r\n])').Count
+}
+
+# Self-test the MsgBox guard against conditional, lowercase, multiline, string, and comment edge cases.
+Assert-Project ((Get-DirectMsgBoxCallCount 'if MsgBox("hi")') -eq 1) "MsgBox guard must catch conditional MsgBox calls."
+Assert-Project ((Get-DirectMsgBoxCallCount 'msgbox("hi 0x40000")') -eq 1) "MsgBox guard must catch lowercase calls and ignore string flags."
+Assert-Project ((Get-DirectMsgBoxCallCount "MsgBox(`n  `"line1`",`n  `"title`",`n  `"0x40000`")") -eq 1) "MsgBox guard must catch multiline MsgBox calls."
+Assert-Project ((Get-DirectMsgBoxCallCount 'ShowTopmostMsgBox("hi") ; MsgBox("comment")') -eq 0) "MsgBox guard must allow ShowTopmostMsgBox and comments."
+
 $ahkSources = Get-ChildItem -LiteralPath (Join-Path $repoRoot "src") -Filter "*.ahk" -File |
     Where-Object { $_.Name -ne "Gdip_All.ahk" } |
     Sort-Object Name
@@ -142,6 +158,18 @@ Assert-Project ($ahkSources.Count -gt 0) "Expected project .ahk source files und
 foreach ($sourceFile in $ahkSources) {
     $moduleText = Get-Content -Raw -LiteralPath $sourceFile.FullName
     Assert-Project ($moduleText -notmatch '\bRegWrite\b') "$($sourceFile.Name) must not write Registry values."
+    if ($sourceFile.Name -ne "HealthCheck.ahk") {
+        $directMsgBoxes = Get-DirectMsgBoxCallCount $moduleText
+        if ($sourceFile.Name -eq "ClipOCR-Pro.ahk") {
+            # Only 3 sanctioned direct MsgBox calls exist: GDI+ startup failure, migration failure, and ShowTopmostMsgBox.
+            Assert-Project ($directMsgBoxes -eq 3) "ClipOCR-Pro.ahk must have exactly 3 direct MsgBox calls (startup failures + ShowTopmostMsgBox), found $directMsgBoxes."
+            Assert-Project ($moduleText -match 'return\s+MsgBox\(text,\s*title,\s*BuildTopmostMsgBoxOptions\(options,\s*ownerHwnd\)\)') "ShowTopmostMsgBox must delegate to BuildTopmostMsgBoxOptions."
+            Assert-Project ($moduleText -match 'MsgBox\("GDI\+ failed to start\.",\s*APP_NAME,\s*"Iconx 0x40000"\)') "GDI+ startup MsgBox must remain topmost (0x40000)."
+            Assert-Project ($moduleText -match 'MsgBox\("Settings migration could not be completed\.[^"\r\n]*"\s+err\.Message,\s*"Settings Migration Failed",\s*262160\)') "Settings migration MsgBox must remain topmost (262160)."
+        } else {
+            Assert-Project ($directMsgBoxes -eq 0) "$($sourceFile.Name) must use ShowTopmostMsgBox instead of direct MsgBox ($directMsgBoxes found)."
+        }
+    }
 }
 
 $ocrText = Get-Content -Raw -LiteralPath (Join-Path $repoRoot "src\OcrService.ahk")

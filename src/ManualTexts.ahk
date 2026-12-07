@@ -126,6 +126,69 @@ BuildUIStringTable() {
     return t
 }
 
+; ── First-run 3-line Quick Start card ──
+ShowQuickStartCard() {
+    global APP_NAME
+
+    lang := GetUILang()
+    if (lang == "ko") {
+        titleText := "📸 " APP_NAME " 빠른 시작"
+        lines := [
+            "1. Win+드래그 — 화면 캡처·고정 (Win+Shift+드래그: 즉시 OCR)",
+            "2. 미니 툴바 / 우클릭 — OCR·주석·모자이크 (Ctrl/Alt+휠: 확대·투명도)",
+            "3. Win+CapsLock — 선택 텍스트 번역 (Ctrl+Z/Y: 실행취소·다시실행)"
+        ]
+        okLabel := "확인 (다시 보지 않기)"
+        saveFailMsg := "⚠️ 시작 카드 상태를 저장하지 못했습니다. 다음 실행에 다시 표시될 수 있습니다."
+    } else if (lang == "pl") {
+        titleText := "📸 " APP_NAME " — Szybki start"
+        lines := [
+            "1. Win+przeciągnięcie — zrzut (Win+Shift: szybki OCR)",
+            "2. Mini pasek / PPM — OCR, adnotacje, mozaika (Ctrl/Alt+kółko)",
+            "3. Win+CapsLock — tłumaczenie tekstu (Ctrl+Z/Y: cofnij/ponów)"
+        ]
+        okLabel := "OK (nie pokazuj ponownie)"
+        saveFailMsg := "⚠️ Nie udało się zapisać stanu karty startowej."
+    } else {
+        titleText := "📸 " APP_NAME " — Quick Start"
+        lines := [
+            "1. Win+Drag — capture & pin (Win+Shift+Drag: instant OCR)",
+            "2. Mini toolbar / Right-click — OCR, markup (Ctrl/Alt+Wheel: zoom/opacity)",
+            "3. Win+CapsLock — translate text (Ctrl+Z/Y: undo/redo)"
+        ]
+        okLabel := "OK (Don't show again)"
+        saveFailMsg := "⚠️ Could not save Quick Start state; it may appear again on next launch."
+    }
+
+    cardW := 560
+    cardH := 214
+    QsGui := Gui("+AlwaysOnTop +ToolWindow +Border +OwnDialogs -DPIScale", APP_NAME " Quick Start")
+    QsGui.BackColor := "1E1E24"
+    QsGui.SetFont("s9", "Segoe UI")
+
+    hdr := QsGui.Add("Text", "x18 y14 w524 h24 +BackgroundTrans cFFFFFF", titleText)
+    hdr.SetFont("s11 Bold", "Segoe UI")
+    QsGui.Add("Text", "x18 y44 w524 h1 Background3F3F46", "")
+
+    QsGui.Add("Text", "x18 y56 w524 h28 +BackgroundTrans cE0E0E0", lines[1])
+    QsGui.Add("Text", "x18 y88 w524 h28 +BackgroundTrans cE0E0E0", lines[2])
+    QsGui.Add("Text", "x18 y120 w524 h28 +BackgroundTrans cE0E0E0", lines[3])
+
+    OkBtn := QsGui.Add("Button", "x368 y164 w174 h30 Default", okLabel)
+
+    CloseQuickStart(*) {
+        if !SafeWriteLocalSetting("1", "QuickStartShown")
+            ShowTimedTooltip(saveFailMsg, 3500)
+        try QsGui.Destroy()
+    }
+    OkBtn.OnEvent("Click", CloseQuickStart)
+    QsGui.OnEvent("Close", CloseQuickStart)
+    QsGui.OnEvent("Escape", CloseQuickStart)
+
+    pos := GetCenteredPositionOnMouseMonitor(cardW, cardH)
+    QsGui.Show("x" pos.x " y" pos.y " w" cardW " h" cardH)
+}
+
 ; ── Manual dialog ──
 ShowManualDialog() {
     global ManualHwnd, MANUAL_LANG, REG_PATH
@@ -138,7 +201,7 @@ ShowManualDialog() {
         return
     }
 
-    ManGui := Gui("+AlwaysOnTop +ToolWindow +Border +Resize -DPIScale +MinSize480x800", "📖 App Manual")
+    ManGui := Gui("+AlwaysOnTop +ToolWindow +Border +Resize +OwnDialogs -DPIScale +MinSize480x800", "📖 App Manual")
     ManGui.BackColor := "FFFFFF"
     ManGui.SetFont("s9", "Segoe UI")
 
@@ -192,7 +255,7 @@ ShowManualDialog() {
                     break
                 }
             }
-            MsgBox("The language preference could not be saved. Your previous language was kept.", APP_NAME, 262160)
+            ShowTopmostMsgBox("The language preference could not be saved. Your previous language was kept.", APP_NAME, "Iconx", ManualHwnd)
             return
         }
         MANUAL_LANG := lang

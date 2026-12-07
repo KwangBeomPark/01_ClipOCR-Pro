@@ -186,15 +186,15 @@ EnsureTranslationConsent() {
         . "Make sure it contains no sensitive data such as account numbers, salaries, passwords, or internal screens.`r`n`r`n"
         . "번역을 계속 사용하시겠습니까?  /  Continue using translation?"
 
-    ; YesNo + warning icon + MB_TOPMOST (0x40000) so the notice is not hidden behind always-on-top windows.
-    result := MsgBox(message, APP_NAME " - 번역 개인정보 안내 / Translation Privacy Notice", "YesNo Icon! 0x40000")
+    ; Always show above always-on-top app windows and bind Owner when triggered from an app GUI.
+    result := ShowTopmostMsgBox(message, APP_NAME " - 번역 개인정보 안내 / Translation Privacy Notice", "YesNo Icon!")
     if (result != "Yes")
         return false
 
     TRANSLATE_CONSENT := true
     ; Consent is app-local; a failed save still permits this explicitly approved session.
     if !SafeRegWriteString(1, REG_PATH, "TranslateConsent")
-        MsgBox("Translation consent could not be saved. You will be asked again after restarting the app.", APP_NAME, 262160)
+        ShowTopmostMsgBox("Translation consent could not be saved. You will be asked again after restarting the app.", APP_NAME, "Iconx")
     return true
 }
 
@@ -647,7 +647,7 @@ ShowTextTranslationPopup(sourceText, translatedText, httpFactory := 0) {
     if (TextTranslatePopupHwnd && WinExist("ahk_id " TextTranslatePopupHwnd))
         WinClose("ahk_id " TextTranslatePopupHwnd)
 
-    PopGui := Gui("+AlwaysOnTop +ToolWindow +Border +Resize -DPIScale +MinSize320x200", "Translation by Google")
+    PopGui := Gui("+AlwaysOnTop +ToolWindow +Border +Resize +OwnDialogs -DPIScale +MinSize320x200", "Translation by Google")
     PopGui.BackColor := "1E1E24"
     PopGui.SetFont("s10", "Segoe UI")
 

@@ -8,7 +8,7 @@
 ; so --health-check and --ocr-file never terminate a running tray instance.
 #SingleInstance Off
 ;@Ahk2Exe-SetMainIcon ..\assets\ClipOCR-Pro.ico
-;@Ahk2Exe-SetVersion 1.7.5.0
+;@Ahk2Exe-SetVersion 1.7.6.0
 ; CLI modes exit before any window or hotkey exists and must never show a dialog: this runs before
 ; the includes and globals so an error anywhere in startup ends the process with a FAIL line.
 global CLI_MODE := (A_Args.Length > 0 && (A_Args[1] == "--health-check" || A_Args[1] == "--ocr-file")) ? A_Args[1] : ""
@@ -27,7 +27,7 @@ if (CLI_MODE != "")
 
 ; ── App metadata ──
 global APP_NAME := "ClipOCR-Pro"
-global APP_VERSION := "1.7.5"
+global APP_VERSION := "1.7.6"
 global APP_ICON_PATH := A_IsCompiled ? A_ScriptFullPath : A_ScriptDir "\..\assets\ClipOCR-Pro.ico"
 global APP_SOURCE_ICON_PATH := A_ScriptDir "\..\assets\ClipOCR-Pro.ico"
 global GITHUB_RELEASES_URL := "https://github.com/KwangBeomPark/01_ClipOCR-Pro/releases"
@@ -76,6 +76,11 @@ global CAPTURE_CANCELLED := false
 global SELECTED_TRANSLATE_STATE := { seq: 0, req: 0, sourceText: "", copyInProgress: false, timerFn: 0 }
 global MAIL_SIZE_CHECK_RUNNING := false
 global CLIPBOARD_OP_IN_PROGRESS := false
+global CLIP_TOOLBAR_GUI := 0
+global CLIP_TOOLBAR_HWND := 0
+global CLIP_TOOLBAR_TARGET_HWND := 0
+global CLIP_TOOLBAR_ENABLED := true
+global OUTPUT_IMAGE_BORDER := false
 
 ; Callable before the globals above exist (CLI error handlers run that early).
 GetAppTempDir() {
@@ -266,15 +271,19 @@ EnsurePerMonitorDpiAwareness() {
 EnsurePerMonitorDpiAwareness()
 
 if !APP_GDIP_TOKEN := Gdip_Startup() {
-    MsgBox "GDI+ failed to start."
+    MsgBox("GDI+ failed to start.", APP_NAME, "Iconx 0x40000")
     ExitApp
 }
 
 OnExit AppCleanup
 
 AppCleanup(*) {
-    global APP_GDIP_TOKEN, TEMP_FILES
+    global APP_GDIP_TOKEN, TEMP_FILES, CLIP_TOOLBAR_GUI
     try CleanupActiveOcrResources()
+    try {
+        if IsObject(CLIP_TOOLBAR_GUI)
+            CLIP_TOOLBAR_GUI.Destroy()
+    }
     try Gdip_Shutdown(APP_GDIP_TOKEN)
     try {
         for _, filePath in TEMP_FILES {
@@ -289,7 +298,7 @@ global MINI_SIZE := 80          ; Minimized window size (px)
 global MINI_OPACITY := 128      ; Minimized opacity (0-255)
 global WINDOW_BORDER_WIDTH := 1 ; Floating capture window border width (px)
 global WINDOW_BORDER_COLOR := "000000" ; Floating capture window border color (RGB hex)
-global UNDO_MAX := 5            ; Maximum undo steps
+global UNDO_MAX := 10           ; Maximum undo/redo steps
 global MAIL_COPY_TIMEOUT_SECONDS := 3
 global MAIL_SUBJECT_ALLOWANCE_BYTES := 8 * 1024
 global MAIL_HEADER_ALLOWANCE_BYTES := 64 * 1024
@@ -319,8 +328,8 @@ global ANNOTATION_TARGET_HWND := 0
 global TEXT_SOURCE_LAST_HWND := 0
 global TEMP_FILES := []
 global UPDATE_CHECK_STATE := { status: "idle", latestVersion: "", releaseUrl: GITHUB_RELEASES_URL,
-    downloadUrl: "", assetName: "", assetSize: 0, sha256: "", lastError: "", request: 0, startedTick: 0,
-    statusCtrl: 0, detailCtrl: 0, updateBtn: 0, dashboardHwnd: 0 }
+    downloadUrl: "", assetName: "", assetSize: 0, sha256: "", releaseNotes: "", lastError: "", request: 0,
+    startedTick: 0, statusCtrl: 0, detailCtrl: 0, notesCtrl: 0, updateBtn: 0, dashboardHwnd: 0 }
 
 ; One-time migration: import legacy registry settings into UserSetting\config.ini if available.
 try EnsureSettingsMigration()
@@ -354,6 +363,11 @@ if TryReadLocalSetting("SaveImageFormat", &savedFormat)
     SAVE_IMAGE_FORMAT := NormalizeSaveImageFormat(savedFormat)
 else
     SAVE_IMAGE_FORMAT := "png"
+
+if TryReadLocalSetting("OutputImageBorder", &savedOutputBorder)
+    OUTPUT_IMAGE_BORDER := NormalizeOutputImageBorder(savedOutputBorder)
+else
+    OUTPUT_IMAGE_BORDER := false
 
 if (TryReadLocalSetting("TranslateLang", &savedLang) && IsTextTranslateLangSupported(savedLang))
     TEXT_TRANSLATE_LANG := savedLang
@@ -455,6 +469,7 @@ A_IconTip := APP_NAME
 Tray := A_TrayMenu
 Tray.Delete()
 Tray.Add("📸 Capture (Win+Left-Drag)", StartTrayCapture)
+Tray.Add("🔤 Instant OCR (Win+Shift+Drag)", (*) => InstantOcrCapture(true))
 TRAY_TEXT_TRANSLATE_ITEM := "🌐 Translate Selected Text (" GetTextTranslateHotkeyLabel(TEXT_TRANSLATE_HOTKEY) ")"
 Tray.Add(TRAY_TEXT_TRANSLATE_ITEM, (*) => TranslateSelectedText(true))
 Tray.Add("⚙️ Preferences & About", (*) => ShowDashboardDialog())
@@ -557,9 +572,12 @@ ClipMenu.Add("🔼 18. Restore All (Ctrl+Down)", (*) => SCW_RestoreAll())
 ClipMenu.Add("❌ 19. Close All Clips (Ctrl+Esc)", (*) => SCW_CloseAll())
 ClipMenu.Add("⚙️ 20. Preferences & About", (*) => ShowDashboardDialog())
 
-; ── Startup welcome tooltip ──
-ToolTip(UIText("startup_ready", Map("app", APP_NAME, "hotkey", GetTextTranslateHotkeyLabel(TEXT_TRANSLATE_HOTKEY))))
-SetTimer(() => ToolTip(), -4000)
+; ── Startup welcome tooltip (skipped on first launch when the Quick Start card is shown) ──
+showQuickStart := ShouldShowQuickStartCard()
+if !showQuickStart {
+    ToolTip(UIText("startup_ready", Map("app", APP_NAME, "hotkey", GetTextTranslateHotkeyLabel(TEXT_TRANSLATE_HOTKEY))))
+    SetTimer(() => ToolTip(), -4000)
+}
 
 SetTimer(TrackLastTextSourceWindow, 250)
 ; Ensure the keyboard hook is active so physical LCtrl/RAlt queries ignore synthetic AltGr LCtrl.
@@ -570,14 +588,29 @@ ApplyTextTranslateHotkey()
 ; Optional support/QA entry point: open the settings window directly.
 if (A_Args.Length > 0 && A_Args[1] == "--settings")
     SetTimer(ShowDashboardDialog, -100)
+else if showQuickStart
+    SetTimer(ShowQuickStartCard, -300)
 
-; ── Register capture-window mouse message handlers once (they dispatch by hwnd) ──
+; ── Register capture-window mouse and lifecycle handlers once (they dispatch by hwnd) ──
 OnMessage(0x0201, WM_LBUTTONDOWN)     ; WM_LBUTTONDOWN
 OnMessage(0x0203, WM_LBUTTONDOWN)     ; WM_LBUTTONDBLCLK (double click)
 OnMessage(0x0204, WM_RBUTTONDOWN)     ; WM_RBUTTONDOWN (right click)
+OnMessage(0x0006, WM_ACTIVATE)        ; WM_ACTIVATE (sync floating mini toolbar)
+OnMessage(0x0232, WM_EXITSIZEMOVE)    ; WM_EXITSIZEMOVE (reposition mini toolbar after drag)
 
 ; Hotkeys
 $^#0:: EstimateOutlookWebMailSize()
+
+#HotIf !CAPTURE_IN_PROGRESS
++#LButton:: InstantOcrCapture(false)
+#HotIf
+
+#HotIf !CAPTURE_IN_PROGRESS && IsMouseOverClipWin()
+^WheelUp:: SCW_AdjustZoom(10)
+^WheelDown:: SCW_AdjustZoom(-10)
+!WheelUp:: SCW_AdjustOpacity(10)
+!WheelDown:: SCW_AdjustOpacity(-10)
+#HotIf
 
 #HotIf CAPTURE_IN_PROGRESS
 Esc:: CancelActiveCapture()
@@ -587,6 +620,8 @@ Esc:: CancelActiveCapture()
 ^c:: SCW_Win2Clipboard()
 ^s:: SCW_Win2File()
 ^z:: SCW_Undo()
+^y:: SCW_Redo()
+t:: ToggleClipToolbar()
 ^0:: SCW_SetWidthAndCopy(0)
 ^1:: SCW_SetWidthAndCopy(400)
 ^2:: SCW_SetWidthAndCopy(600)
@@ -673,6 +708,40 @@ ScreenClip2Win(clipToClipboard := 0, fromTray := false) {
         CAPTURE_CANCELLED := false
         CAPTURE_IN_PROGRESS := false
     }
+}
+
+InstantOcrCapture(fromTray := false) {
+    global CAPTURE_IN_PROGRESS, CAPTURE_CANCELLED
+    if CAPTURE_IN_PROGRESS
+        return
+    CAPTURE_IN_PROGRESS := true
+    CAPTURE_CANCELLED := false
+    pBitmap := 0
+    try {
+        EnsurePerMonitorDpiAwareness()
+        Area := SelectArea(fromTray)
+        if (Area.reason == "esc")
+            return
+        if (Area.reason == "timeout") {
+            ShowTimedTooltip(UIText("capture_timeout"), 2200)
+            return
+        }
+        if (Area.reason != "ok" || Area.W < 10 || Area.H < 10) {
+            ShowTimedTooltip(UIText("capture_drag_hint"), 2200)
+            return
+        }
+        pBitmap := Gdip_BitmapFromScreen(Area.X "|" Area.Y "|" Area.W "|" Area.H)
+        if !pBitmap {
+            ToolTip(UIText("capture_failed"))
+            SetTimer(() => ToolTip(), -3000)
+            return
+        }
+    } finally {
+        CAPTURE_CANCELLED := false
+        CAPTURE_IN_PROGRESS := false
+    }
+    ; Run OCR after releasing CAPTURE_IN_PROGRESS so the capture guard never blocks the popup.
+    RunClipOcrExtraction(pBitmap, true)
 }
 
 NormalizeClipWidth(value) {
@@ -949,6 +1018,7 @@ SelectArea(waitForPress := false) {
     CatchGui := 0
     SelGui := 0
     escCancelled := false
+    sizeTipShown := false
     MX := 0
     MY := 0
     MXend := 0
@@ -999,6 +1069,8 @@ SelectArea(waitForPress := false) {
         WinSetTransparent(80, SelGui.Hwnd)
         SelGui.BackColor := "Yellow"
 
+        lastTipX := ""
+        lastTipY := ""
         loop {
             if (CAPTURE_CANCELLED || GetKeyState("Esc", "P")) {
                 escCancelled := true
@@ -1016,8 +1088,20 @@ SelectArea(waitForPress := false) {
             selH := Abs(MY - MYend)
             selX := (MX < MXend) ? MX : MXend
             selY := (MY < MYend) ? MY : MYend
-            if (selW > 0 && selH > 0)
+            if (selW > 0 && selH > 0) {
                 SelGui.Show("x" selX " y" selY " w" selW " h" selH " NA")
+                if (MXend !== lastTipX || MYend !== lastTipY) {
+                    lastTipX := MXend
+                    lastTipY := MYend
+                    sizeTipShown := true
+                    ToolTip(selW " × " selH, , , 2)
+                }
+            } else if (lastTipX !== "" || lastTipY !== "") {
+                SelGui.Hide()
+                ToolTip(, , , 2)
+                lastTipX := ""
+                lastTipY := ""
+            }
         }
 
         if (CAPTURE_CANCELLED || GetKeyState("Esc", "P")) {
@@ -1032,8 +1116,10 @@ SelectArea(waitForPress := false) {
         H := Abs(MY - MYend)
         return { X: X, Y: Y, W: W, H: H, reason: (W >= 10 && H >= 10) ? "ok" : "too_small" }
     } finally {
-        if (waitForPress)
+        if waitForPress
             ToolTip()
+        if sizeTipShown
+            ToolTip(, , , 2)
         if IsObject(SelGui)
             try SelGui.Destroy()
         if IsObject(CatchGui)
@@ -1068,7 +1154,7 @@ CreateClipWin(pBitmap, x, y) {
     H := Gdip_GetImageHeight(pBitmap)
 
     hBitmap := Gdip_CreateHBITMAPFromBitmap(pBitmap)
-    Pic := ClipGui.Add("Picture", "x" b " y" b " w" W " h" H, "HBITMAP:*" hBitmap)
+    Pic := ClipGui.Add("Picture", "x" b " y" b " w" W " h" H " +0x40", "HBITMAP:*" hBitmap)
     DllCall("DeleteObject", "ptr", hBitmap)
 
     ; Add a tiny close button in the top right
@@ -1079,6 +1165,8 @@ CreateClipWin(pBitmap, x, y) {
         "×")
     CloseBtn.SetFont("s14 Bold")
     CloseBtn.OnEvent("Click", (*) => CloseClipWin(ClipGui))
+    if (W < 24 || H < 24)
+        CloseBtn.Visible := false
 
     ; Find the lowest available number.
     assignedId := 1
@@ -1107,9 +1195,10 @@ CreateClipWin(pBitmap, x, y) {
     )
 
     hwnd := ClipGui.Hwnd
-    ClipWins[hwnd] := { pBitmap: pBitmap, w: W, h: H, borderW: b, gui: ClipGui, IsMinimized: false, id: assignedId, NumText: NumText,
-        NumBg: NumBg, closeBtn: CloseBtn,
-        picCtrl: Pic, UndoStack: [], UndoSeqStack: [], AnnotSeq: 1, bitmapRevision: 0, orgX: x - b, orgY: y - b }
+    ClipWins[hwnd] := { pBitmap: pBitmap, w: W, h: H, scalePct: 100, opacityPct: 100, borderW: b, gui: ClipGui,
+        IsMinimized: false, id: assignedId, NumText: NumText, NumBg: NumBg, closeBtn: CloseBtn, picCtrl: Pic,
+        UndoStack: [], UndoSeqStack: [], RedoStack: [], RedoSeqStack: [], AnnotSeq: 1, bitmapRevision: 0,
+        orgX: x - b, orgY: y - b }
 
     ; Mouse message handlers (WM_LBUTTONDOWN/DBLCLK/RBUTTONDOWN) are registered once at startup.
 
@@ -1117,6 +1206,282 @@ CreateClipWin(pBitmap, x, y) {
 
     UpdateTrayTip()
     return hwnd
+}
+
+ClampClipScalePct(pct) {
+    try n := Number(pct)
+    catch
+        return 100
+    stepped := Round(n / 10) * 10
+    return Max(50, Min(200, Integer(stepped)))
+}
+
+ClampClipOpacityPct(pct) {
+    try n := Number(pct)
+    catch
+        return 100
+    stepped := Round(n / 10) * 10
+    return Max(30, Min(100, Integer(stepped)))
+}
+
+GetClipDisplaySize(origW, origH, scalePct := 100) {
+    clamped := ClampClipScalePct(scalePct)
+    if (clamped == 100)
+        return { w: origW, h: origH, actualPct: 100, clampedAtMin: false }
+    scale := clamped / 100.0
+    minSide := Min(origW, origH)
+    clampedAtMin := false
+    if (minSide > 0 && minSide * scale < 10) {
+        scale := Min(1.0, 10.0 / minSide)
+        clampedAtMin := true
+    }
+    return {
+        w: Max(1, Round(origW * scale)),
+        h: Max(1, Round(origH * scale)),
+        actualPct: clampedAtMin ? Round(scale * 100) : clamped,
+        clampedAtMin: clampedAtMin
+    }
+}
+
+ApplyClipOpacity(hwnd, opacityPct) {
+    clamped := ClampClipOpacityPct(opacityPct)
+    if (clamped >= 100)
+        WinSetTransparent("Off", "ahk_id " hwnd)
+    else
+        WinSetTransparent(Round(clamped * 2.55), "ahk_id " hwnd)
+}
+
+IsMouseOverClipWin() {
+    global ClipWins
+    MouseGetPos(, , &hoverHwnd)
+    return hoverHwnd && ClipWins.Has(hoverHwnd)
+}
+
+GetWheelTargetClipHwnd(targetHwnd := 0) {
+    global ClipWins
+    if (targetHwnd && ClipWins.Has(targetHwnd))
+        return targetHwnd
+    MouseGetPos(, , &hoverHwnd)
+    if (hoverHwnd && ClipWins.Has(hoverHwnd))
+        return hoverHwnd
+    activeHwnd := WinExist("A")
+    return (activeHwnd && ClipWins.Has(activeHwnd)) ? activeHwnd : 0
+}
+
+SCW_AdjustZoom(deltaPct, targetHwnd := 0) {
+    global ClipWins, WINDOW_BORDER_WIDTH, CLI_MODE, CLIP_TOOLBAR_TARGET_HWND
+    hwnd := GetWheelTargetClipHwnd(targetHwnd)
+    if !hwnd
+        return false
+    winInfo := ClipWins[hwnd]
+    if winInfo.IsMinimized
+        return false
+    curScale := winInfo.HasProp("scalePct") ? winInfo.scalePct : 100
+    prevDisp := GetClipDisplaySize(winInfo.w, winInfo.h, curScale)
+    newScale := ClampClipScalePct(curScale + deltaPct)
+    disp := GetClipDisplaySize(winInfo.w, winInfo.h, newScale)
+    tooltipLabel := "🔍 " disp.actualPct "%" (disp.clampedAtMin ? " (min)" : "")
+    if (newScale == curScale || (disp.w == prevDisp.w && disp.h == prevDisp.h)) {
+        if (CLI_MODE == "")
+            ShowTimedTooltip(tooltipLabel, 900)
+        return true
+    }
+    b := winInfo.HasProp("borderW") ? winInfo.borderW : WINDOW_BORDER_WIDTH
+    winInfo.scalePct := newScale
+    winInfo.picCtrl.Move(b, b, disp.w, disp.h)
+    if (winInfo.HasProp("closeBtn") && IsObject(winInfo.closeBtn)) {
+        if (disp.w < 24 || disp.h < 24) {
+            winInfo.closeBtn.Visible := false
+        } else {
+            winInfo.closeBtn.Move(disp.w + b - 16, b, 16, 16)
+            winInfo.closeBtn.Visible := true
+        }
+    }
+    WinMove(, , disp.w + b * 2, disp.h + b * 2, "ahk_id " hwnd)
+    WinRedraw("ahk_id " hwnd)
+    if (CLIP_TOOLBAR_TARGET_HWND == hwnd)
+        ShowClipToolbarFor(hwnd)
+    if (CLI_MODE == "")
+        ShowTimedTooltip(tooltipLabel, 900)
+    return true
+}
+
+SCW_AdjustOpacity(deltaPct, targetHwnd := 0) {
+    global ClipWins, CLI_MODE
+    hwnd := GetWheelTargetClipHwnd(targetHwnd)
+    if !hwnd
+        return false
+    winInfo := ClipWins[hwnd]
+    if winInfo.IsMinimized
+        return false
+    curOpacity := winInfo.HasProp("opacityPct") ? winInfo.opacityPct : 100
+    newOpacity := ClampClipOpacityPct(curOpacity + deltaPct)
+    winInfo.opacityPct := newOpacity
+    ApplyClipOpacity(hwnd, newOpacity)
+    if (CLI_MODE == "")
+        ShowTimedTooltip("👁️ " newOpacity "%", 900)
+    return true
+}
+
+EnsureClipToolbarGui() {
+    global CLIP_TOOLBAR_GUI, CLIP_TOOLBAR_HWND
+    if (IsObject(CLIP_TOOLBAR_GUI) && CLIP_TOOLBAR_HWND && DllCall("User32\IsWindow", "Ptr", CLIP_TOOLBAR_HWND, "Int"))
+        return CLIP_TOOLBAR_GUI
+
+    tb := Gui("+AlwaysOnTop -Caption +ToolWindow +Border -DPIScale +E0x08000000", "ClipOCRToolbar")
+    tb.BackColor := "1E1E24"
+    tb.SetFont("s9", "Segoe UI")
+    tb.MarginX := 0
+    tb.MarginY := 0
+
+    btns := [
+        { txt: "OCR", w: 36, act: "ocr" },
+        { txt: "▢", w: 26, act: "Red" },
+        { txt: "➡", w: 26, act: "Arrow" },
+        { txt: "🔢", w: 28, act: "Number" },
+        { txt: "🌫", w: 26, act: "Mosaic" },
+        { txt: "↩", w: 26, act: "undo" },
+        { txt: "↪", w: 26, act: "redo" },
+        { txt: "📋", w: 26, act: "copy" },
+        { txt: "×", w: 22, act: "hide" }
+    ]
+
+    BindToolbarAction(actName) {
+        return (*) => HandleClipToolbarAction(actName)
+    }
+
+    xPos := 4
+    for _, spec in btns {
+        ctrl := tb.Add("Text", "x" xPos " y3 w" spec.w " h24 Center +0x200 Background2D2D35 cFFFFFF", spec.txt)
+        ctrl.OnEvent("Click", BindToolbarAction(spec.act))
+        xPos += spec.w + 3
+    }
+    tb.tbWidth := xPos + 1
+    tb.tbHeight := 30
+    CLIP_TOOLBAR_GUI := tb
+    CLIP_TOOLBAR_HWND := tb.Hwnd
+    return tb
+}
+
+HandleClipToolbarAction(actName) {
+    global CLIP_TOOLBAR_TARGET_HWND, ClipWins
+    if (actName == "hide") {
+        ToggleClipToolbar(false)
+        return
+    }
+    hwnd := CLIP_TOOLBAR_TARGET_HWND
+    if (!hwnd || !ClipWins.Has(hwnd)) {
+        HideClipToolbar()
+        return
+    }
+    if (actName == "ocr")
+        ExtractTextFromClipHwnd(hwnd)
+    else if (actName == "undo")
+        SCW_Undo(hwnd)
+    else if (actName == "redo")
+        SCW_Redo(hwnd)
+    else if (actName == "copy")
+        SCW_Win2Clipboard(hwnd)
+    else
+        StartAnnotationMode(actName, hwnd)
+}
+
+GetMonitorWorkAreaForWindow(hwnd) {
+    workLeft := 0, workTop := 0, workRight := A_ScreenWidth, workBottom := A_ScreenHeight
+    ; MONITOR_DEFAULTTONEAREST = 2: picks the monitor with the largest overlap with hwnd.
+    hMon := DllCall("User32\MonitorFromWindow", "Ptr", hwnd, "UInt", 2, "Ptr")
+    if hMon {
+        mi := Buffer(40, 0)
+        NumPut("UInt", 40, mi, 0)
+        if DllCall("User32\GetMonitorInfoW", "Ptr", hMon, "Ptr", mi.Ptr, "Int") {
+            workLeft := NumGet(mi, 20, "Int")
+            workTop := NumGet(mi, 24, "Int")
+            workRight := NumGet(mi, 28, "Int")
+            workBottom := NumGet(mi, 32, "Int")
+        }
+    }
+    return { left: workLeft, top: workTop, right: workRight, bottom: workBottom }
+}
+
+ShowClipToolbarFor(hwnd) {
+    global CLI_MODE, CLIP_TOOLBAR_ENABLED, CLIP_TOOLBAR_TARGET_HWND, ClipWins
+    if (CLI_MODE != "" || !CLIP_TOOLBAR_ENABLED || !hwnd || !ClipWins.Has(hwnd)) {
+        HideClipToolbar()
+        return
+    }
+    winInfo := ClipWins[hwnd]
+    if winInfo.IsMinimized {
+        HideClipToolbar()
+        return
+    }
+    try WinGetPos(&wx, &wy, &ww, &wh, "ahk_id " hwnd)
+    catch
+        return
+
+    tb := EnsureClipToolbarGui()
+    tbClientW := tb.tbWidth
+    tbClientH := tb.tbHeight
+    borderPadX := DllCall("User32\GetSystemMetrics", "Int", 5, "Int") * 2 ; SM_CXBORDER * 2
+    borderPadY := DllCall("User32\GetSystemMetrics", "Int", 6, "Int") * 2 ; SM_CYBORDER * 2
+    outerW := tbClientW + borderPadX
+    outerH := tbClientH + borderPadY
+
+    wa := GetMonitorWorkAreaForWindow(hwnd)
+    tx := Min(Max(wx, wa.left), Max(wa.left, wa.right - outerW))
+    ty := wy + wh + 4
+    if (ty + outerH > wa.bottom)
+        ty := wy - outerH - 4
+    ty := Min(Max(ty, wa.top), Max(wa.top, wa.bottom - outerH))
+
+    CLIP_TOOLBAR_TARGET_HWND := hwnd
+    tb.Show("x" tx " y" ty " w" tbClientW " h" tbClientH " NA")
+}
+
+HideClipToolbar() {
+    global CLIP_TOOLBAR_GUI, CLIP_TOOLBAR_TARGET_HWND
+    CLIP_TOOLBAR_TARGET_HWND := 0
+    if IsObject(CLIP_TOOLBAR_GUI)
+        try CLIP_TOOLBAR_GUI.Hide()
+}
+
+ToggleClipToolbar(forceState := -1) {
+    global CLIP_TOOLBAR_ENABLED, CLI_MODE, ClipWins
+    if (forceState == -1)
+        CLIP_TOOLBAR_ENABLED := !CLIP_TOOLBAR_ENABLED
+    else
+        CLIP_TOOLBAR_ENABLED := forceState ? true : false
+
+    if CLIP_TOOLBAR_ENABLED {
+        hwnd := WinExist("A")
+        if (hwnd && ClipWins.Has(hwnd))
+            ShowClipToolbarFor(hwnd)
+        if (CLI_MODE == "")
+            ShowTimedTooltip("🧰 Mini toolbar ON (T)", 1400)
+    } else {
+        HideClipToolbar()
+        if (CLI_MODE == "")
+            ShowTimedTooltip("🧰 Mini toolbar OFF (press T on clip to show)", 1800)
+    }
+}
+
+WM_ACTIVATE(wParam, lParam, msg, hwnd) {
+    global ClipWins, CLIP_TOOLBAR_HWND, CLIP_TOOLBAR_TARGET_HWND
+    if !ClipWins.Has(hwnd)
+        return
+    activeState := wParam & 0xFFFF
+    if (activeState > 0) {
+        ShowClipToolbarFor(hwnd)
+    } else if (CLIP_TOOLBAR_TARGET_HWND == hwnd) {
+        otherHwnd := lParam
+        if (!ClipWins.Has(otherHwnd) && otherHwnd != CLIP_TOOLBAR_HWND)
+            HideClipToolbar()
+    }
+}
+
+WM_EXITSIZEMOVE(wParam, lParam, msg, hwnd) {
+    global ClipWins, CLIP_TOOLBAR_TARGET_HWND
+    if (ClipWins.Has(hwnd) && CLIP_TOOLBAR_TARGET_HWND == hwnd)
+        ShowClipToolbarFor(hwnd)
 }
 
 UpdateClipWinBorder(hwnd, winInfo) {
@@ -1134,17 +1499,24 @@ UpdateClipWinBorder(hwnd, winInfo) {
         newY := winInfo.orgY - delta
     }
 
+    disp := GetClipDisplaySize(winInfo.w, winInfo.h, winInfo.HasProp("scalePct") ? winInfo.scalePct : 100)
     winInfo.gui.BackColor := WINDOW_BORDER_COLOR
-    winInfo.picCtrl.Move(newB, newB, winInfo.w, winInfo.h)
-    if (winInfo.HasProp("closeBtn") && IsObject(winInfo.closeBtn))
-        winInfo.closeBtn.Move(winInfo.w + newB - 16, newB, 16, 16)
+    winInfo.picCtrl.Move(newB, newB, disp.w, disp.h)
+    if (winInfo.HasProp("closeBtn") && IsObject(winInfo.closeBtn)) {
+        if (disp.w < 24 || disp.h < 24) {
+            winInfo.closeBtn.Visible := false
+        } else {
+            winInfo.closeBtn.Move(disp.w + newB - 16, newB, 16, 16)
+            winInfo.closeBtn.Visible := true
+        }
+    }
 
     winInfo.orgX := newX
     winInfo.orgY := newY
     winInfo.borderW := newB
 
     if !winInfo.IsMinimized
-        WinMove(newX, newY, winInfo.w + newB * 2, winInfo.h + newB * 2, "ahk_id " hwnd)
+        WinMove(newX, newY, disp.w + newB * 2, disp.h + newB * 2, "ahk_id " hwnd)
     WinRedraw("ahk_id " hwnd)
 }
 
@@ -1156,9 +1528,11 @@ UpdateAllClipWinBorders() {
 }
 
 MinimizeClipWin(hwnd, winInfo) {
-    global MINI_SIZE, MINI_OPACITY
+    global MINI_SIZE, MINI_OPACITY, CLIP_TOOLBAR_TARGET_HWND
     if winInfo.IsMinimized
         return
+    if (CLIP_TOOLBAR_TARGET_HWND == hwnd)
+        HideClipToolbar()
     WinGetPos(&oX, &oY, , , "ahk_id " hwnd)
     winInfo.orgX := oX
     winInfo.orgY := oY
@@ -1175,16 +1549,21 @@ RestoreClipWin(hwnd, winInfo) {
     if !winInfo.IsMinimized
         return
     b := winInfo.HasProp("borderW") ? winInfo.borderW : WINDOW_BORDER_WIDTH
-    WinMove(winInfo.orgX, winInfo.orgY, winInfo.w + b * 2, winInfo.h + b * 2, "ahk_id " hwnd)
-    WinSetTransparent("Off", "ahk_id " hwnd)
+    disp := GetClipDisplaySize(winInfo.w, winInfo.h, winInfo.HasProp("scalePct") ? winInfo.scalePct : 100)
+    WinMove(winInfo.orgX, winInfo.orgY, disp.w + b * 2, disp.h + b * 2, "ahk_id " hwnd)
+    ApplyClipOpacity(hwnd, winInfo.HasProp("opacityPct") ? winInfo.opacityPct : 100)
     winInfo.NumText.Visible := false
     winInfo.NumBg.Visible := false
     winInfo.IsMinimized := false
+    if (WinExist("A") == hwnd)
+        ShowClipToolbarFor(hwnd)
 }
 
 CloseClipWin(guiObj) {
+    global CLIP_TOOLBAR_TARGET_HWND
     prevCritical := Critical("On")
     winInfo := 0
+    hwnd := 0
     try {
         hwnd := guiObj.Hwnd
         if ClipWins.Has(hwnd) {
@@ -1196,10 +1575,17 @@ CloseClipWin(guiObj) {
         Critical(prevCritical)
     }
 
+    if (hwnd && CLIP_TOOLBAR_TARGET_HWND == hwnd)
+        HideClipToolbar()
+
     if IsObject(winInfo) {
         try {
             for _, bmp in winInfo.UndoStack
                 try Gdip_DisposeImage(bmp)
+            if winInfo.HasProp("RedoStack") {
+                for _, rbmp in winInfo.RedoStack
+                    try Gdip_DisposeImage(rbmp)
+            }
             try Gdip_DisposeImage(winInfo.pBitmap)
         }
     }
@@ -1268,8 +1654,8 @@ WM_LBUTTONDOWN(wParam, lParam, msg, hwnd) {
     PostMessage 0xA1, 2, , , "ahk_id " hwnd
 }
 
-SCW_Win2Clipboard() {
-    hwnd := WinExist("A")
+SCW_Win2Clipboard(targetHwnd := 0) {
+    hwnd := targetHwnd ? targetHwnd : WinExist("A")
     if !ClipWins.Has(hwnd)
         return
 
@@ -1285,8 +1671,8 @@ SCW_SetWidthAndCopy(width) {
     CopyBitmapToClipboard(ClipWins[hwnd].pBitmap, settingsSaved)
 }
 
-SCW_Win2File() {
-    hwnd := WinExist("A")
+SCW_Win2File(targetHwnd := 0) {
+    hwnd := targetHwnd ? targetHwnd : WinExist("A")
     if !ClipWins.Has(hwnd)
         return
 
@@ -1294,13 +1680,13 @@ SCW_Win2File() {
 }
 
 CopyBitmapToClipboard(pBitmap, settingsSaved := true) {
-    global CLIP_WIDTH, SAVE_IMAGE_FORMAT, JPG_QUALITY
+    global CLIP_WIDTH, SAVE_IMAGE_FORMAT, JPG_QUALITY, OUTPUT_IMAGE_BORDER, WINDOW_BORDER_COLOR, WINDOW_BORDER_WIDTH
     pOutput := 0
     try {
         if !pBitmap
             throw Error("Invalid bitmap")
 
-        pOutput := CreateOutputBitmap(pBitmap, CLIP_WIDTH)
+        pOutput := CreateOutputBitmap(pBitmap, CLIP_WIDTH, OUTPUT_IMAGE_BORDER, WINDOW_BORDER_COLOR, WINDOW_BORDER_WIDTH)
         if !pOutput
             throw Error("Could not prepare image")
 
@@ -1325,12 +1711,12 @@ CopyBitmapToClipboard(pBitmap, settingsSaved := true) {
 }
 
 SaveBitmapToDesktop(pBitmap) {
-    global CLIP_WIDTH, SAVE_IMAGE_FORMAT, JPG_QUALITY
+    global CLIP_WIDTH, SAVE_IMAGE_FORMAT, JPG_QUALITY, OUTPUT_IMAGE_BORDER, WINDOW_BORDER_COLOR, WINDOW_BORDER_WIDTH
     pOutput := 0
     try {
         if !pBitmap
             throw Error("Invalid bitmap")
-        pOutput := CreateOutputBitmap(pBitmap, CLIP_WIDTH)
+        pOutput := CreateOutputBitmap(pBitmap, CLIP_WIDTH, OUTPUT_IMAGE_BORDER, WINDOW_BORDER_COLOR, WINDOW_BORDER_WIDTH)
         if !pOutput
             throw Error("Could not prepare image")
         TodayDate := FormatTime(, "yyyy-MM-dd_HHmmss")
@@ -1631,12 +2017,9 @@ ApplyClipOcrExtractionResult(requestId, result, fallbackLanguages, popupBitmap, 
     }
 }
 
-ExtractTextFromRightClickedClip(*) {
-    global RightClickedHwnd, ClipWins, OCR_ENGINE, OCR_LANGUAGES, OCR_EXTRACT_SEQ
-    if !ClipWins.Has(RightClickedHwnd)
-        return
+RunClipOcrExtraction(srcBitmap, takeOwnership := false) {
+    global OCR_ENGINE, OCR_LANGUAGES, OCR_EXTRACT_SEQ
     requestId := ++OCR_EXTRACT_SEQ
-    srcBitmap := ClipWins[RightClickedHwnd].pBitmap
     if !srcBitmap {
         if (requestId == OCR_EXTRACT_SEQ) {
             ToolTip(GetOcrUserFailureMessage("Captured image bitmap is unavailable."))
@@ -1644,9 +2027,14 @@ ExtractTextFromRightClickedClip(*) {
         }
         return
     }
-    srcW := Gdip_GetImageWidth(srcBitmap)
-    srcH := Gdip_GetImageHeight(srcBitmap)
-    popupBitmap := (srcW >= 1 && srcH >= 1) ? Gdip_CloneBitmapArea(srcBitmap, 0, 0, srcW, srcH) : 0
+    popupBitmap := 0
+    if takeOwnership {
+        popupBitmap := srcBitmap
+    } else {
+        srcW := Gdip_GetImageWidth(srcBitmap)
+        srcH := Gdip_GetImageHeight(srcBitmap)
+        popupBitmap := (srcW >= 1 && srcH >= 1) ? Gdip_CloneBitmapArea(srcBitmap, 0, 0, srcW, srcH) : 0
+    }
     if !popupBitmap {
         if (requestId == OCR_EXTRACT_SEQ) {
             ToolTip(GetOcrUserFailureMessage("Could not prepare the captured image for OCR."))
@@ -1669,8 +2057,24 @@ ExtractTextFromRightClickedClip(*) {
     }
 }
 
+ExtractTextFromClipHwnd(hwnd) {
+    global ClipWins
+    if (!hwnd || !ClipWins.Has(hwnd))
+        return
+    RunClipOcrExtraction(ClipWins[hwnd].pBitmap, false)
+}
+
+ExtractTextFromRightClickedClip(*) {
+    global RightClickedHwnd
+    ExtractTextFromClipHwnd(RightClickedHwnd)
+}
+
 TrimUnicodeWhitespace(text) {
     return RegExReplace(String(text), "(*UCP)^\s+|\s+$", "")
+}
+
+JoinOcrTextLines(text) {
+    return TrimUnicodeWhitespace(RegExReplace(String(text), "(*UCP)\s+", " "))
 }
 
 GetOcrPopupLangOptions(configuredLanguages := "", detectedLanguage := "", engine := "") {
@@ -1834,18 +2238,27 @@ ShowOcrResultPopup(text, engine, language, warning := "", translateFn := 0, sour
         detailsText := resultGui.Add("Text", "x15 y40 w620 h28 c666666", baseDetails)
         resultEdit := resultGui.Add("Edit", "x15 y74 w620 h304 ReadOnly Multi WantTab", text)
         copyBtn := resultGui.Add("Button", "x15 y388 w110 h30 Default", "Copy Text")
-        closeBtn := resultGui.Add("Button", "x135 y388 w90 h30", "Close")
+        joinBtn := resultGui.Add("Button", "x135 y388 w105 h30", "Join Lines")
+        closeBtn := resultGui.Add("Button", "x250 y388 w90 h30", "Close")
 
         sourceText := text
         activeSourceText := sourceText
         activeIsSelection := false
         currentText := { Value: sourceText }
+        isSingleLine := false
+        unjoinedText := ""
         lastOcrLangIndex := initialOcrLangIndex
         lastLangIndex := 1 ; 1 = ORIGINAL
         translationCache := Map()
 
         IsPopupAlive() {
             return isAlive && popupHwnd && WinExist("ahk_id " popupHwnd)
+        }
+
+        ResetJoinLinesState() {
+            isSingleLine := false
+            unjoinedText := ""
+            try joinBtn.Text := "Join Lines"
         }
 
         UpdateDetailsLabel(isSelection := false) {
@@ -1859,6 +2272,7 @@ ShowOcrResultPopup(text, engine, language, warning := "", translateFn := 0, sour
                 try ocrLangCombo.Enabled := enabled
             try langCombo.Enabled := enabled
             try copyBtn.Enabled := enabled
+            try joinBtn.Enabled := enabled
         }
 
         ScheduleOcrReRun(*) {
@@ -1899,6 +2313,7 @@ ShowOcrResultPopup(text, engine, language, warning := "", translateFn := 0, sour
                     activeIsSelection := false
                     currentText.Value := sourceText
                     resultEdit.Value := sourceText
+                    ResetJoinLinesState()
                     translationCache := Map()
                     lastLangIndex := 1
                     try langCombo.Choose(1)
@@ -1914,6 +2329,7 @@ ShowOcrResultPopup(text, engine, language, warning := "", translateFn := 0, sour
                     activeIsSelection := false
                     currentText.Value := ""
                     resultEdit.Value := ""
+                    ResetJoinLinesState()
                     translationCache := Map()
                     lastLangIndex := 1
                     try langCombo.Choose(1)
@@ -1971,6 +2387,7 @@ ShowOcrResultPopup(text, engine, language, warning := "", translateFn := 0, sour
                 activeIsSelection := false
                 currentText.Value := sourceText
                 resultEdit.Value := sourceText
+                ResetJoinLinesState()
                 UpdateDetailsLabel(false)
                 return
             }
@@ -2004,7 +2421,7 @@ ShowOcrResultPopup(text, engine, language, warning := "", translateFn := 0, sour
                     targetSource := selectedPart
                     isSelection := true
                 } else {
-                    targetSource := TrimUnicodeWhitespace(sourceText)
+                    targetSource := TrimUnicodeWhitespace(isSingleLine ? currentText.Value : sourceText)
                     isSelection := false
                 }
             } else {
@@ -2025,6 +2442,7 @@ ShowOcrResultPopup(text, engine, language, warning := "", translateFn := 0, sour
                 activeIsSelection := isSelection
                 currentText.Value := translationCache[cacheKey]
                 resultEdit.Value := translationCache[cacheKey]
+                ResetJoinLinesState()
                 UpdateDetailsLabel(isSelection)
                 return
             }
@@ -2073,6 +2491,7 @@ ShowOcrResultPopup(text, engine, language, warning := "", translateFn := 0, sour
                     activeIsSelection := req.isSelection
                     currentText.Value := translatedText
                     resultEdit.Value := translatedText
+                    ResetJoinLinesState()
                     UpdateDetailsLabel(req.isSelection)
                     return
                 }
@@ -2126,6 +2545,7 @@ ShowOcrResultPopup(text, engine, language, warning := "", translateFn := 0, sour
                                 activeIsSelection := myTransMeta.isSelection
                                 currentText.Value := res.text
                                 resultEdit.Value := res.text
+                                ResetJoinLinesState()
                                 UpdateDetailsLabel(myTransMeta.isSelection)
                             } else {
                                 try langCombo.Choose(lastLangIndex)
@@ -2190,6 +2610,29 @@ ShowOcrResultPopup(text, engine, language, warning := "", translateFn := 0, sour
         }
         wmCommandHandler := OnOcrWmCommand
 
+        ToggleJoinLines(*) {
+            global CLI_MODE
+            if (isBusy || !IsPopupAlive())
+                return
+            if !isSingleLine {
+                if !RegExMatch(currentText.Value, "[\r\n]") {
+                    if (CLI_MODE == "")
+                        ShowTimedTooltip("ℹ️ Already a single line.", 1200)
+                    return
+                }
+                joined := JoinOcrTextLines(currentText.Value)
+                unjoinedText := currentText.Value
+                currentText.Value := joined
+                resultEdit.Value := joined
+                isSingleLine := true
+                joinBtn.Text := "Restore Lines"
+            } else {
+                currentText.Value := unjoinedText
+                resultEdit.Value := unjoinedText
+                ResetJoinLinesState()
+            }
+        }
+
         CopyResult(*) {
             if (isBusy || !IsPopupAlive())
                 return
@@ -2221,10 +2664,12 @@ ShowOcrResultPopup(text, engine, language, warning := "", translateFn := 0, sour
             detailsText.Move(m, 40, Max(280, width - m * 2), 28)
             resultEdit.Move(m, editTop, Max(280, width - m * 2), editH)
             copyBtn.Move(m, btnY, 110, btnH)
-            closeBtn.Move(m + 120, btnY, 90, btnH)
+            joinBtn.Move(m + 120, btnY, 105, btnH)
+            closeBtn.Move(m + 235, btnY, 90, btnH)
         }
 
         copyBtn.OnEvent("Click", CopyResult)
+        joinBtn.OnEvent("Click", ToggleJoinLines)
         closeBtn.OnEvent("Click", CleanupPopupState)
         resultGui.OnEvent("Close", CleanupPopupState)
         resultGui.OnEvent("Escape", CleanupPopupState)
@@ -2243,6 +2688,7 @@ ShowOcrResultPopup(text, engine, language, warning := "", translateFn := 0, sour
 }
 
 SCW_Undo(targetHwnd := 0) {
+    global UNDO_MAX, CLI_MODE
     hwnd := targetHwnd ? targetHwnd : WinExist("A")
     if !ClipWins.Has(hwnd)
         return
@@ -2255,13 +2701,63 @@ SCW_Undo(targetHwnd := 0) {
             popped := winInfo.UndoStack[winInfo.UndoStack.Length]
             CommitClipBitmapUpdate(winInfo, popped, false)
             winInfo.UndoStack.Pop()
+            oldSeq := winInfo.AnnotSeq
             if (winInfo.HasProp("UndoSeqStack") && winInfo.UndoSeqStack.Length > 0)
                 winInfo.AnnotSeq := winInfo.UndoSeqStack.Pop()
             oldBitmap := winInfo.pBitmap
             winInfo.pBitmap := popped
-            try Gdip_DisposeImage(oldBitmap)
-        } else {
+            if !winInfo.HasProp("RedoStack")
+                winInfo.RedoStack := []
+            if !winInfo.HasProp("RedoSeqStack")
+                winInfo.RedoSeqStack := []
+            winInfo.RedoStack.Push(oldBitmap)
+            winInfo.RedoSeqStack.Push(oldSeq)
+            if (winInfo.RedoStack.Length > UNDO_MAX) {
+                oldestRedo := winInfo.RedoStack.RemoveAt(1)
+                try Gdip_DisposeImage(oldestRedo)
+                if (winInfo.RedoSeqStack.Length > UNDO_MAX)
+                    winInfo.RedoSeqStack.RemoveAt(1)
+            }
+        } else if (CLI_MODE == "") {
             ToolTip("⚠️ 되돌릴 작업이 없습니다.`r`n⚠️ Nothing to undo.")
+            SetTimer(() => ToolTip(), -2000)
+        }
+    } finally {
+        Critical(prevCritical)
+    }
+}
+
+SCW_Redo(targetHwnd := 0) {
+    global UNDO_MAX, CLI_MODE
+    hwnd := targetHwnd ? targetHwnd : WinExist("A")
+    if !ClipWins.Has(hwnd)
+        return
+    prevCritical := Critical("On")
+    try {
+        if !ClipWins.Has(hwnd)
+            return
+        winInfo := ClipWins[hwnd]
+        if (winInfo.HasProp("RedoStack") && winInfo.RedoStack.Length > 0) {
+            popped := winInfo.RedoStack[winInfo.RedoStack.Length]
+            CommitClipBitmapUpdate(winInfo, popped, false)
+            winInfo.RedoStack.Pop()
+            oldSeq := winInfo.AnnotSeq
+            if (winInfo.HasProp("RedoSeqStack") && winInfo.RedoSeqStack.Length > 0)
+                winInfo.AnnotSeq := winInfo.RedoSeqStack.Pop()
+            oldBitmap := winInfo.pBitmap
+            winInfo.pBitmap := popped
+            if !winInfo.HasProp("UndoSeqStack")
+                winInfo.UndoSeqStack := []
+            winInfo.UndoStack.Push(oldBitmap)
+            winInfo.UndoSeqStack.Push(oldSeq)
+            if (winInfo.UndoStack.Length > UNDO_MAX) {
+                oldestUndo := winInfo.UndoStack.RemoveAt(1)
+                try Gdip_DisposeImage(oldestUndo)
+                if (winInfo.UndoSeqStack.Length > UNDO_MAX)
+                    winInfo.UndoSeqStack.RemoveAt(1)
+            }
+        } else if (CLI_MODE == "") {
+            ToolTip("⚠️ 다시 실행할 작업이 없습니다.`r`n⚠️ Nothing to redo.")
             SetTimer(() => ToolTip(), -2000)
         }
     } finally {
@@ -2332,7 +2828,7 @@ MenuHandler(ItemName, ItemPos, MyMenu) {
 }
 
 ; ── Shared resize pipeline for clipboard/save output ──
-CreateOutputBitmap(pBitmap, targetWidth) {
+CreateOutputBitmap(pBitmap, targetWidth, addBorder := false, borderColorHex := "000000", borderWidth := 1) {
     if !pBitmap
         return 0
     w := Gdip_GetImageWidth(pBitmap)
@@ -2343,29 +2839,85 @@ CreateOutputBitmap(pBitmap, targetWidth) {
     targetWidth := NormalizeClipWidth(targetWidth)
     outputW := targetWidth == 0 ? w : targetWidth
     outputH := Max(1, Round(h * outputW / w))
-    if (outputW == w && outputH == h)
-        return Gdip_CloneBitmapArea(pBitmap, 0, 0, w, h)
+    if (outputW == w && outputH == h) {
+        pContent := Gdip_CloneBitmapArea(pBitmap, 0, 0, w, h)
+        if !pContent
+            return 0
+    } else {
+        pContent := Gdip_CreateBitmap(outputW, outputH)
+        if !pContent
+            return 0
+        pGraphics := Gdip_GraphicsFromImage(pContent)
+        if !pGraphics {
+            Gdip_DisposeImage(pContent)
+            return 0
+        }
 
-    pNew := Gdip_CreateBitmap(outputW, outputH)
-    if !pNew
-        return 0
-    pGraphics := Gdip_GraphicsFromImage(pNew)
-    if !pGraphics {
-        Gdip_DisposeImage(pNew)
-        return 0
-    }
-
-    Gdip_SetInterpolationMode(pGraphics, 7) ; 7 = HighQualityBicubic
-    DllCall("gdiplus\GdipSetPixelOffsetMode", "UPtr", pGraphics, "Int", 4) ; Half
-    Gdip_SetCompositingMode(pGraphics, 1) ; 1 = SourceCopy
-    if DrawResizedImageWithEdgeWrap(pGraphics, pBitmap, outputW, outputH, w, h) != 0 {
+        Gdip_SetInterpolationMode(pGraphics, 7) ; 7 = HighQualityBicubic
+        DllCall("gdiplus\GdipSetPixelOffsetMode", "UPtr", pGraphics, "Int", 4) ; Half
+        Gdip_SetCompositingMode(pGraphics, 1) ; 1 = SourceCopy
+        drawStatus := DrawResizedImageWithEdgeWrap(pGraphics, pBitmap, outputW, outputH, w, h)
+        DllCall("gdiplus\GdipSetPixelOffsetMode", "UPtr", pGraphics, "Int", 0)
         Gdip_DeleteGraphics(pGraphics)
-        Gdip_DisposeImage(pNew)
+        if (drawStatus != 0) {
+            Gdip_DisposeImage(pContent)
+            return 0
+        }
+    }
+
+    if !NormalizeOutputImageBorder(addBorder)
+        return pContent
+
+    bw := NormalizeClipBorderWidth(borderWidth)
+    borderArgb := HexColorToArgb(NormalizeClipBorderColor(borderColorHex), "FF")
+    pFramed := Gdip_CreateBitmap(outputW + bw * 2, outputH + bw * 2)
+    if !pFramed {
+        Gdip_DisposeImage(pContent)
         return 0
     }
-    DllCall("gdiplus\GdipSetPixelOffsetMode", "UPtr", pGraphics, "Int", 0)
-    Gdip_DeleteGraphics(pGraphics)
-    return pNew
+    pFrameGraphics := Gdip_GraphicsFromImage(pFramed)
+    if !pFrameGraphics {
+        Gdip_DisposeImage(pFramed)
+        Gdip_DisposeImage(pContent)
+        return 0
+    }
+    clearStatus := Gdip_GraphicsClear(pFrameGraphics, borderArgb)
+    Gdip_DeleteGraphics(pFrameGraphics)
+    if (clearStatus != 0) {
+        Gdip_DisposeImage(pFramed)
+        Gdip_DisposeImage(pContent)
+        return 0
+    }
+
+    ; Copy raw 32bpp ARGB rows directly so semi-transparent pixels stay bit-exact without premultiplication loss.
+    ok := false
+    srcLocked := false
+    dstLocked := false
+    srcStride := 0, srcScan0 := 0, srcData := 0
+    dstStride := 0, dstScan0 := 0, dstData := 0
+    try {
+        srcLocked := (Gdip_LockBits(pContent, 0, 0, outputW, outputH, &srcStride, &srcScan0, &srcData, 1, 0x26200A) == 0)
+        dstLocked := (srcLocked && Gdip_LockBits(pFramed, bw, bw, outputW, outputH, &dstStride, &dstScan0, &dstData, 2, 0x26200A) == 0)
+        if (srcLocked && dstLocked) {
+            rowBytes := outputW * 4
+            loop outputH {
+                yIdx := A_Index - 1
+                DllCall("RtlMoveMemory", "Ptr", dstScan0 + yIdx * dstStride, "Ptr", srcScan0 + yIdx * srcStride, "UPtr", rowBytes)
+            }
+            ok := true
+        }
+    } finally {
+        if dstLocked
+            Gdip_UnlockBits(pFramed, &dstData)
+        if srcLocked
+            Gdip_UnlockBits(pContent, &srcData)
+        Gdip_DisposeImage(pContent)
+        if (!ok && pFramed) {
+            Gdip_DisposeImage(pFramed)
+            pFramed := 0
+        }
+    }
+    return pFramed
 }
 
 DrawResizedImageWithEdgeWrap(pGraphics, pBitmap, destW, destH, sourceW, sourceH) {
@@ -2535,6 +3087,19 @@ SetClipBorderWidth(width, updateWindows := true) {
     WINDOW_BORDER_WIDTH := value
     if updateWindows
         UpdateAllClipWinBorders()
+    return true
+}
+
+NormalizeOutputImageBorder(value) {
+    return NormalizeSuiteBoolean(value, false)
+}
+
+SetOutputImageBorder(enabled) {
+    global OUTPUT_IMAGE_BORDER, REG_PATH
+    value := NormalizeOutputImageBorder(enabled)
+    if !SafeRegWriteString(value ? 1 : 0, REG_PATH, "OutputImageBorder")
+        return false
+    OUTPUT_IMAGE_BORDER := value
     return true
 }
 
@@ -2722,10 +3287,22 @@ UpdateTrayTextTranslateMenuLabel() {
     TRAY_TEXT_TRANSLATE_ITEM := newItem
 }
 
-AttachGithubUpdateControls(statusCtrl, detailCtrl, updateBtn, dashboardHwnd) {
+ShouldShowQuickStartCard() {
+    global CLI_MODE
+    if (CLI_MODE != "")
+        return false
+    if (A_Args.Length > 0 && A_Args[1] == "--settings")
+        return false
+    if (TryReadLocalSetting("QuickStartShown", &qsVal) && qsVal == "1")
+        return false
+    return true
+}
+
+AttachGithubUpdateControls(statusCtrl, detailCtrl, updateBtn, dashboardHwnd, notesCtrl := 0) {
     global UPDATE_CHECK_STATE
     UPDATE_CHECK_STATE.statusCtrl := statusCtrl
     UPDATE_CHECK_STATE.detailCtrl := detailCtrl
+    UPDATE_CHECK_STATE.notesCtrl := notesCtrl
     UPDATE_CHECK_STATE.updateBtn := updateBtn
     UPDATE_CHECK_STATE.dashboardHwnd := dashboardHwnd
     RenderGithubUpdateState()
@@ -2737,6 +3314,7 @@ DetachGithubUpdateControls(dashboardHwnd) {
         return
     UPDATE_CHECK_STATE.statusCtrl := 0
     UPDATE_CHECK_STATE.detailCtrl := 0
+    UPDATE_CHECK_STATE.notesCtrl := 0
     UPDATE_CHECK_STATE.updateBtn := 0
     UPDATE_CHECK_STATE.dashboardHwnd := 0
 }
@@ -2763,6 +3341,7 @@ StartGithubUpdateCheck(force := false) {
     UPDATE_CHECK_STATE.assetName := ""
     UPDATE_CHECK_STATE.assetSize := 0
     UPDATE_CHECK_STATE.sha256 := ""
+    UPDATE_CHECK_STATE.releaseNotes := ""
     UPDATE_CHECK_STATE.lastError := ""
     UPDATE_CHECK_STATE.startedTick := A_TickCount
     RenderGithubUpdateState()
@@ -2815,6 +3394,7 @@ PollGithubUpdateCheck() {
         UPDATE_CHECK_STATE.assetName := releaseInfo.assetName
         UPDATE_CHECK_STATE.assetSize := releaseInfo.assetSize
         UPDATE_CHECK_STATE.sha256 := releaseInfo.sha256
+        UPDATE_CHECK_STATE.releaseNotes := releaseInfo.HasProp("releaseNotes") ? releaseInfo.releaseNotes : ""
         if (CompareSemanticVersions(releaseInfo.version, APP_VERSION) > 0)
             UPDATE_CHECK_STATE.status := releaseInfo.downloadUrl != "" ? "update" : "manual_update"
         else
@@ -2866,11 +3446,75 @@ RenderGithubUpdateState() {
             UPDATE_CHECK_STATE.detailCtrl.Value := "Current version: v" APP_VERSION
         }
         UPDATE_CHECK_STATE.updateBtn.Enabled := (UPDATE_CHECK_STATE.status == "update" || UPDATE_CHECK_STATE.status == "manual_update")
+        if IsObject(UPDATE_CHECK_STATE.notesCtrl) {
+            if (UPDATE_CHECK_STATE.status == "update" || UPDATE_CHECK_STATE.status == "manual_update") {
+                UPDATE_CHECK_STATE.notesCtrl.Value := UPDATE_CHECK_STATE.releaseNotes != ""
+                    ? UPDATE_CHECK_STATE.releaseNotes
+                    : "Release notes: open the GitHub release page for full details."
+            } else if (UPDATE_CHECK_STATE.status == "current") {
+                UPDATE_CHECK_STATE.notesCtrl.Value := UPDATE_CHECK_STATE.releaseNotes != ""
+                    ? UPDATE_CHECK_STATE.releaseNotes
+                    : "You are running the latest published release."
+            } else if (UPDATE_CHECK_STATE.status == "checking" || UPDATE_CHECK_STATE.status == "downloading") {
+                UPDATE_CHECK_STATE.notesCtrl.Value := ""
+            } else {
+                UPDATE_CHECK_STATE.notesCtrl.Value := "Click 'Check Again' to check GitHub for updates and release highlights."
+            }
+        }
     }
+}
+
+IsUsableDialogOwner(hwnd) {
+    if !hwnd
+        return false
+    return DllCall("User32\IsWindow", "Ptr", hwnd, "Int") != 0
+        && DllCall("User32\IsWindowVisible", "Ptr", hwnd, "Int") != 0
+        && DllCall("User32\IsIconic", "Ptr", hwnd, "Int") == 0
+}
+
+GetActiveAppDialogOwner(preferredHwnd := 0) {
+    global DashboardHwnd, OcrResultPopupHwnd, TextTranslatePopupHwnd, ManualHwnd, ClipWins
+    if IsUsableDialogOwner(preferredHwnd)
+        return preferredHwnd
+    activeHwnd := WinExist("A")
+    if !IsUsableDialogOwner(activeHwnd)
+        return 0
+    if ((IsSet(DashboardHwnd) && activeHwnd == DashboardHwnd)
+        || (IsSet(OcrResultPopupHwnd) && activeHwnd == OcrResultPopupHwnd)
+        || (IsSet(TextTranslatePopupHwnd) && activeHwnd == TextTranslatePopupHwnd)
+        || (IsSet(ManualHwnd) && activeHwnd == ManualHwnd)
+        || (IsSet(ClipWins) && ClipWins.Has(activeHwnd)))
+        return activeHwnd
+    return 0
+}
+
+BuildTopmostMsgBoxOptions(options := "", ownerHwnd := 0) {
+    opts := Trim(RegExReplace(String(options), "i)(?:^|\s)Owner\S*", ""))
+    numericFlags := 0
+    for _, tok in StrSplit(opts, [" ", "`t"]) {
+        if (tok == "")
+            continue
+        if RegExMatch(tok, "i)^(?:0x[0-9a-f]+|\d+)$") {
+            try numericFlags |= Integer(tok)
+        }
+    }
+    if !(numericFlags & 0x40000)
+        opts := (opts != "" ? opts " " : "") "0x40000" ; MB_TOPMOST
+    if !(numericFlags & 0x10000)
+        opts := (opts != "" ? opts " " : "") "0x10000" ; MB_SETFOREGROUND
+    owner := GetActiveAppDialogOwner(ownerHwnd)
+    if owner
+        opts .= " Owner" owner
+    return opts
+}
+
+ShowTopmostMsgBox(text, title := "", options := "", ownerHwnd := 0) {
+    return MsgBox(text, title, BuildTopmostMsgBoxOptions(options, ownerHwnd))
 }
 
 DownloadAndInstallGithubUpdate(*) {
     global UPDATE_CHECK_STATE, APP_NAME, APP_TEMP_DIR
+    ownerHwnd := UPDATE_CHECK_STATE.dashboardHwnd
     if (UPDATE_CHECK_STATE.status == "manual_update") {
         if IsTrustedGithubReleaseUrl(UPDATE_CHECK_STATE.releaseUrl)
             try Run(UPDATE_CHECK_STATE.releaseUrl)
@@ -2880,15 +3524,15 @@ DownloadAndInstallGithubUpdate(*) {
         return
 
     if !A_IsCompiled {
-        MsgBox("Automatic replacement is available in the compiled app.`r`nThe GitHub release page will open instead.",
-            APP_NAME, "Iconi")
+        ShowTopmostMsgBox("Automatic replacement is available in the compiled app.`r`nThe GitHub release page will open instead.",
+            APP_NAME, "Iconi", ownerHwnd)
         if IsTrustedGithubReleaseUrl(UPDATE_CHECK_STATE.releaseUrl)
             try Run(UPDATE_CHECK_STATE.releaseUrl)
         return
     }
 
-    answer := MsgBox("The update will close all floating capture windows.`r`nSave or copy anything you still need before continuing.`r`n`r`nDownload, verify, and install v"
-        UPDATE_CHECK_STATE.latestVersion " now?", APP_NAME " Update", "YesNo Icon! Default2")
+    answer := ShowTopmostMsgBox("The update will close all floating capture windows.`r`nSave or copy anything you still need before continuing.`r`n`r`nDownload, verify, and install v"
+        UPDATE_CHECK_STATE.latestVersion " now?", APP_NAME " Update", "YesNo Icon! Default2", ownerHwnd)
     if (answer != "Yes")
         return
 
@@ -2897,6 +3541,7 @@ DownloadAndInstallGithubUpdate(*) {
     RenderGithubUpdateState()
     Sleep(50)
 
+    hiddenDashHwnd := 0
     updateDir := APP_TEMP_DIR "\updates"
     stagedPath := updateDir "\" UPDATE_CHECK_STATE.assetName
     try {
@@ -2909,6 +3554,12 @@ DownloadAndInstallGithubUpdate(*) {
         if (validationError != "")
             throw Error(validationError)
         if (InStr(UPDATE_CHECK_STATE.assetName, "Setup")) {
+            if IsUsableDialogOwner(ownerHwnd) {
+                try {
+                    WinHide("ahk_id " ownerHwnd)
+                    hiddenDashHwnd := ownerHwnd
+                }
+            }
             Run(stagedPath)
             ExitApp
         }
@@ -2916,6 +3567,8 @@ DownloadAndInstallGithubUpdate(*) {
             throw Error("Could not start the update helper.")
         ExitApp
     } catch as e {
+        if (hiddenDashHwnd && DllCall("User32\IsWindow", "Ptr", hiddenDashHwnd, "Int"))
+            try WinShow("ahk_id " hiddenDashHwnd)
         try {
             if FileExist(stagedPath)
                 FileDelete(stagedPath)
@@ -2923,9 +3576,41 @@ DownloadAndInstallGithubUpdate(*) {
         UPDATE_CHECK_STATE.status := "error"
         UPDATE_CHECK_STATE.lastError := "Update failed: " ShortErrorMessage(e.Message, 90)
         RenderGithubUpdateState()
-        MsgBox(UPDATE_CHECK_STATE.lastError "`r`n`r`nYou can still download the release manually from GitHub.",
-            APP_NAME " Update", "Iconx")
+        ShowTopmostMsgBox(UPDATE_CHECK_STATE.lastError "`r`n`r`nYou can still download the release manually from GitHub.",
+            APP_NAME " Update", "Iconx", ownerHwnd)
     }
+}
+
+FormatReleaseNotesSummary(rawBody, maxLines := 3, maxChars := 140) {
+    if (rawBody == "")
+        return ""
+    norm := StrReplace(StrReplace(rawBody, "`r`n", "`n"), "`r", "`n")
+    kept := []
+    for _, rawLine in StrSplit(norm, "`n") {
+        line := Trim(rawLine)
+        if (line == "" || RegExMatch(line, "^[-=_*]{3,}$"))
+            continue
+        if RegExMatch(line, "i)^(?:Release\s+v?\d+\.\d+|Commit:|Signed:|Timestamp:|Signer:|Issuer:|Provenance:|Waivers:)")
+            continue
+        line := RegExReplace(line, "^(?:#+\s*|[-*•]+\s*)")
+        line := RegExReplace(line, "\s+", " ")
+        line := Trim(line)
+        if (line == "")
+            continue
+        if (StrLen(line) > 40)
+            line := SubStr(line, 1, 37) "..."
+        kept.Push("• " line)
+        if (kept.Length >= maxLines)
+            break
+    }
+    if (kept.Length == 0)
+        return ""
+    summary := ""
+    for idx, item in kept
+        summary .= (idx == 1 ? "" : "`r`n") item
+    if (StrLen(summary) > maxChars)
+        summary := SubStr(summary, 1, maxChars - 3) "..."
+    return summary
 }
 
 ParseGithubLatestRelease(jsonText) {
@@ -2933,9 +3618,11 @@ ParseGithubLatestRelease(jsonText) {
     tagName := ""
     releaseName := ""
     releaseUrl := GITHUB_RELEASES_URL
+    releaseNotes := ""
     tagPattern := '"tag_name"\s*:\s*"([^"]+)"'
     namePattern := '"name"\s*:\s*"([^"]+)"'
     urlPattern := '"html_url"\s*:\s*"([^"]+)"'
+    bodyPattern := '"body"\s*:\s*"((?:\\.|[^"\\])*)"'
 
     if RegExMatch(jsonText, tagPattern, &tagMatch)
         tagName := DecodeGithubJsonString(tagMatch[1])
@@ -2946,6 +3633,8 @@ ParseGithubLatestRelease(jsonText) {
         if IsTrustedGithubReleaseUrl(candidateUrl)
             releaseUrl := candidateUrl
     }
+    if RegExMatch(jsonText, bodyPattern, &bodyMatch)
+        releaseNotes := FormatReleaseNotesSummary(JsonUnescape(bodyMatch[1]))
 
     version := ExtractSemanticVersion(tagName)
     if (version == "")
@@ -2957,9 +3646,10 @@ ParseGithubLatestRelease(jsonText) {
     asset := FindGithubReleaseAsset(jsonText, version)
     if IsObject(asset) {
         return { version: version, releaseUrl: releaseUrl, downloadUrl: asset.downloadUrl,
-            assetName: asset.name, assetSize: asset.size, sha256: asset.sha256 }
+            assetName: asset.name, assetSize: asset.size, sha256: asset.sha256, releaseNotes: releaseNotes }
     }
-    return { version: version, releaseUrl: releaseUrl, downloadUrl: "", assetName: "", assetSize: 0, sha256: "" }
+    return { version: version, releaseUrl: releaseUrl, downloadUrl: "", assetName: "", assetSize: 0, sha256: "",
+        releaseNotes: releaseNotes }
 }
 
 FindGithubReleaseAsset(jsonText, version) {
@@ -3284,6 +3974,9 @@ SCW_SortCascade() {
         WinMove(x, y, , , winInfo.gui.Hwnd)
         WinMoveTop("ahk_id " winInfo.gui.Hwnd)
     }
+    global CLIP_TOOLBAR_TARGET_HWND
+    if (CLIP_TOOLBAR_TARGET_HWND && ClipWins.Has(CLIP_TOOLBAR_TARGET_HWND))
+        ShowClipToolbarFor(CLIP_TOOLBAR_TARGET_HWND)
 
     ToolTip("📐 모니터 " currentMonitor "/" monCount " 정렬`r`n📐 Sorted to Monitor " currentMonitor "/" monCount)
     SetTimer(() => ToolTip(), -1500)

@@ -28,8 +28,11 @@ RunHealthCheckSuite(errors) {
     Check(() => NormalizeJpegQuality(80) == 80 && NormalizeJpegQuality(85) == 90, "JPG quality normalization")
     Check(() => NormalizeClipBorderColor("#e53935") == "E53935"
         && NormalizeClipBorderColor("invalid") == "000000"
-        && NormalizeClipBorderWidth(3) == 3 && NormalizeClipBorderWidth(9) == 1,
-        "clip border color and width normalization")
+        && NormalizeClipBorderWidth(3) == 3 && NormalizeClipBorderWidth(9) == 1
+        && NormalizeOutputImageBorder(1) && NormalizeOutputImageBorder("true")
+        && !NormalizeOutputImageBorder(0) && !NormalizeOutputImageBorder("0")
+        && !NormalizeOutputImageBorder("invalid"),
+        "clip border color, width, and output border normalization")
     Check(() => NormalizeSaveImageFormat("JPG") == "jpg" && NormalizeSaveImageFormat("gif") == "png",
         "save image format normalization")
     Check(() => GetImageSavePresetOptions().Length == 4 && GetImageSavePresetIndex("png", 90) == 1
@@ -43,6 +46,7 @@ RunHealthCheckSuite(errors) {
         && !IsCaptureHotkeySupported("Alt+F4") && NormalizeCaptureHotkey("Alt+F4") == "#LButton",
         "capture hotkey validation")
     Check(() => GetSettingSection("SaveImageFormat") == "Image"
+        && GetSettingSection("OutputImageBorder") == "Image"
         && GetSettingSection("TranslateLang") == "Translation"
         && GetSettingSection("OcrEngine") == "OCR"
         && GetSettingSection("MigratedFromRegistry") == "System"
@@ -123,12 +127,27 @@ RunHealthCheckSuite(errors) {
     }
 
     fixtureHash := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-    fixtureJson := '{"tag_name":"v9.8.7","name":"Release v9.8.7","html_url":"https://github.com/KwangBeomPark/01_ClipOCR-Pro/releases/tag/v9.8.7","assets":[{"name":"App01_ClipOCR-Pro_Setup_v9.8.7.exe","size":1569280,"digest":"sha256:'
+    fixtureJson := '{"tag_name":"v9.8.7","name":"Release v9.8.7","html_url":"https://github.com/KwangBeomPark/01_ClipOCR-Pro/releases/tag/v9.8.7","body":"Release v9.8.7\r\n\r\nCommit: abcdef\r\n- Added instant OCR shortcut\r\n- Added \"Ctrl+Y\" redo support\r\n- Improved zoom quality\r\n- Extra line skipped","assets":[{"name":"App01_ClipOCR-Pro_Setup_v9.8.7.exe","size":1569280,"digest":"sha256:'
     fixtureJson .= fixtureHash
     fixtureJson .= '","browser_download_url":"https://github.com/KwangBeomPark/01_ClipOCR-Pro/releases/download/v9.8.7/App01_ClipOCR-Pro_Setup_v9.8.7.exe"}]}'
     Check(() => (releaseInfo := ParseGithubLatestRelease(fixtureJson)) && IsObject(releaseInfo)
         && releaseInfo.version == "9.8.7" && releaseInfo.assetName == "App01_ClipOCR-Pro_Setup_v9.8.7.exe"
-        && releaseInfo.assetSize == 1569280 && releaseInfo.sha256 == fixtureHash, "GitHub release parsing")
+        && releaseInfo.assetSize == 1569280 && releaseInfo.sha256 == fixtureHash
+        && InStr(releaseInfo.releaseNotes, "Added instant OCR shortcut") > 0
+        && InStr(releaseInfo.releaseNotes, 'Added "Ctrl+Y" redo support') > 0
+        && InStr(releaseInfo.releaseNotes, "Extra line skipped") == 0
+        && InStr(releaseInfo.releaseNotes, "Commit:") == 0, "GitHub release parsing and notes summary")
+    Check(() => FormatReleaseNotesSummary("Release v1.0.0`nCommit: 1234`nSigned: yes`nTimestamp: rfc3161") == "",
+        "Release notes metadata-only fallback")
+    Check(() => (pubSummary := FormatReleaseNotesSummary("Release v1.7.6`n`n- Add instant OCR shortcut`n- Add wheel zoom and opacity`n`nCommit: abcdef`nSigned: yes`nTimestamp: rfc3161")) != ""
+        && InStr(pubSummary, "Add instant OCR shortcut") > 0 && InStr(pubSummary, "Commit:") == 0,
+        "Release notes summary matches publish.ps1 format")
+    Check(() => GetSettingSection("QuickStartShown") == "System" && !ShouldShowQuickStartCard(),
+        "Quick start card CLI guard and setting section")
+    Check(() => JoinOcrTextLines("Line 1`r`n`r`n  Line 2`t`nLine 3 ") == "Line 1 Line 2 Line 3"
+        && JoinOcrTextLines("   `r`n  ") == "", "OCR Join Lines normalization")
+    Check(() => CheckSelectAreaEarlyExits(), "SelectArea early cancel and not_pressed exits")
+    Check(() => CheckTopmostMsgBoxOptions(), "Topmost MsgBox options and owner binding")
 
     hashFixture := A_Temp "\clipocr_health_" DllCall("GetCurrentProcessId") ".txt"
     try {
@@ -190,7 +209,7 @@ RunHealthCheckSuite(errors) {
 CheckSettingsSetterFailure() {
     global CONFIG_DIR, CONFIG_FILE, REG_PATH, SAVE_FOLDER, SAVE_FOLDER_SOURCE, AUTO_CLIPBOARD
     global OCR_ENGINE, OCR_LANGUAGES, CLIP_WIDTH, JPG_QUALITY
-    global WINDOW_BORDER_COLOR, WINDOW_BORDER_WIDTH
+    global WINDOW_BORDER_COLOR, WINDOW_BORDER_WIDTH, OUTPUT_IMAGE_BORDER
     global SAVE_IMAGE_FORMAT, TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_FONT_SIZE
     oldDir := CONFIG_DIR
     oldFile := CONFIG_FILE
@@ -209,6 +228,7 @@ CheckSettingsSetterFailure() {
         CLIP_WIDTH := 1200
         WINDOW_BORDER_COLOR := "000000"
         WINDOW_BORDER_WIDTH := 1
+        OUTPUT_IMAGE_BORDER := false
         JPG_QUALITY := 90
         SAVE_IMAGE_FORMAT := "png"
         TEXT_TRANSLATE_LANG := "ko"
@@ -228,6 +248,8 @@ CheckSettingsSetterFailure() {
             throw Error("Clip border color changed after failed persistence")
         if SetClipBorderWidth(3) || WINDOW_BORDER_WIDTH != 1
             throw Error("Clip border width changed after failed persistence")
+        if SetOutputImageBorder(true) || OUTPUT_IMAGE_BORDER
+            throw Error("Output image border changed after failed persistence")
         if SetJpegQuality(70) || JPG_QUALITY != 90
             throw Error("JPEG quality changed after failed persistence")
         if SetSaveImageFormat("jpg") || SAVE_IMAGE_FORMAT != "png"
@@ -381,7 +403,7 @@ CheckOcrPopupLayout() {
             else if (ctrl.Type == "Button")
                 btnCtrls.Push(ctrl)
         }
-        if (textCtrls.Length < 3 || ddlCtrls.Length < 2 || !IsObject(editCtrl) || btnCtrls.Length < 2)
+        if (textCtrls.Length < 3 || ddlCtrls.Length < 2 || !IsObject(editCtrl) || btnCtrls.Length < 3)
             return false
 
         ocrLabelCtrl := textCtrls[1]
@@ -389,8 +411,18 @@ CheckOcrPopupLayout() {
         detailsCtrl := textCtrls[3]
         ocrLangCtrl := ddlCtrls[1]
         langCtrl := ddlCtrls[2]
-        copyCtrl := btnCtrls[1]
-        closeCtrl := btnCtrls[2]
+        copyCtrl := 0, joinCtrl := 0, closeCtrl := 0
+        for _, b in btnCtrls {
+            if (b.Text == "Copy Text")
+                copyCtrl := b
+            else if (b.Text == "Join Lines")
+                joinCtrl := b
+            else if (b.Text == "Close")
+                closeCtrl := b
+        }
+        if (!IsObject(copyCtrl) || !IsObject(joinCtrl) || !IsObject(closeCtrl)
+            || btnCtrls[1] != copyCtrl || btnCtrls[2] != joinCtrl || btnCtrls[3] != closeCtrl)
+            return false
         if (ocrLangCtrl.Text != "English (en)" || langCtrl.Text != "ORIGINAL" || editCtrl.Value != "Hello OCR test")
             return false
 
@@ -401,7 +433,7 @@ CheckOcrPopupLayout() {
 
         CheckBoundsAndOverlap() {
             g.GetClientPos(, , &cw, &ch)
-            for _, c in [ocrLabelCtrl, ocrLangCtrl, labelCtrl, langCtrl, detailsCtrl, editCtrl, copyCtrl, closeCtrl] {
+            for _, c in [ocrLabelCtrl, ocrLangCtrl, labelCtrl, langCtrl, detailsCtrl, editCtrl, copyCtrl, joinCtrl, closeCtrl] {
                 if !InBounds(c, cw, ch)
                     return false
             }
@@ -412,10 +444,11 @@ CheckOcrPopupLayout() {
             detailsCtrl.GetPos(&dx, &dy, &dw, &dh)
             editCtrl.GetPos(&ex, &ey, &ew, &eh)
             copyCtrl.GetPos(&bx, &by, &bw, &bh)
+            joinCtrl.GetPos(&jx, &jy, &jw, &jh)
             closeCtrl.GetPos(&clx, &cly, &clw, &clh)
             return (olx + olw < ocx) && (ocx + ocw < lx) && (lx + lw < cx)
                 && (oly + olh < dy) && (ocy + och < dy) && (ly + lh < dy) && (cy + ch2 < dy)
-                && (dy + dh < ey) && (ey + eh < by) && (bx + bw < clx)
+                && (dy + dh < ey) && (ey + eh < by) && (bx + bw < jx) && (jx + jw < clx)
         }
 
         g.GetClientPos(, , &initW, &initH)
@@ -507,7 +540,7 @@ CheckOcrPopupLayout() {
         Sleep(20)
         SendMessage(0x0100, 0x0D, 0, ocrLangCtrl.Hwnd)
         Sleep(60)
-        return (reOcrCalls == 1
+        if !(reOcrCalls == 1
             && lastReOcrLang == "pl-PL"
             && ocrLangCtrl.Text == "Polski (pl)"
             && editCtrl.Value == "Mock PL pl-PL"
@@ -515,6 +548,48 @@ CheckOcrPopupLayout() {
             && translateCalls == 2
             && InStr(detailsCtrl.Value, "pl-PL") > 0
             && !InStr(detailsCtrl.Value, "Selected text"))
+            return false
+
+        ; Single-line text with double spaces ("A  B") must remain untouched when Join Lines is clicked.
+        ShowOcrResultPopup("A  B", "Windows OCR", "en-US", "", MockTranslate, 0, MockReOcr)
+        gSingle := GuiFromHwnd(OcrResultPopupHwnd)
+        if !IsObject(gSingle)
+            return false
+        editS := 0, joinS := 0
+        for ctrl in gSingle {
+            if (ctrl.Type == "Edit")
+                editS := ctrl
+            else if (ctrl.Type == "Button" && ctrl.Text == "Join Lines")
+                joinS := ctrl
+        }
+        if (!IsObject(editS) || !IsObject(joinS))
+            return false
+        SendMessage(0x00F5, 0, 0, joinS.Hwnd)
+        Sleep(25)
+        if (editS.Value != "A  B" || joinS.Text != "Join Lines")
+            return false
+
+        ; Join Lines / Restore Lines toggle on multi-line OCR text.
+        ShowOcrResultPopup("Line A`r`n`r`n  Line B", "Windows OCR", "en-US", "", MockTranslate, 0, MockReOcr)
+        g2 := GuiFromHwnd(OcrResultPopupHwnd)
+        if !IsObject(g2)
+            return false
+        edit2 := 0, join2 := 0
+        for ctrl in g2 {
+            if (ctrl.Type == "Edit")
+                edit2 := ctrl
+            else if (ctrl.Type == "Button" && ctrl.Text == "Join Lines")
+                join2 := ctrl
+        }
+        if (!IsObject(edit2) || !IsObject(join2))
+            return false
+        SendMessage(0x00F5, 0, 0, join2.Hwnd) ; BM_CLICK -> Join Lines
+        Sleep(30)
+        if (edit2.Value != "Line A Line B" || join2.Text != "Restore Lines")
+            return false
+        SendMessage(0x00F5, 0, 0, join2.Hwnd) ; BM_CLICK -> Restore Lines
+        Sleep(30)
+        return (edit2.Value == "Line A`n`n  Line B" || edit2.Value == "Line A`r`n`r`n  Line B") && (join2.Text == "Join Lines")
     } finally {
         if (OcrResultPopupHwnd && WinExist("ahk_id " OcrResultPopupHwnd))
             try WinClose("ahk_id " OcrResultPopupHwnd)
@@ -524,6 +599,46 @@ CheckOcrPopupLayout() {
         MANUAL_LANG := oldManualLang
         OCR_ENGINE := oldOcrEngine
         OCR_LANGUAGES := oldOcrLangs
+    }
+}
+
+CheckTopmostMsgBoxOptions() {
+    g := Gui("-Caption +AlwaysOnTop +ToolWindow +OwnDialogs -DPIScale", "ProbeOwner")
+    try {
+        g.Show("x-2000 y-2000 w100 h50 NA")
+        hwnd := g.Hwnd
+        opts1 := BuildTopmostMsgBoxOptions("YesNo Icon! Default2", hwnd)
+        if !(InStr(opts1, "YesNo Icon! Default2") && InStr(opts1, "0x40000") && InStr(opts1, "0x10000") && InStr(opts1, "Owner" hwnd))
+            return false
+        ; Combined bitmask 0x50010 already has MB_TOPMOST (0x40000) + MB_SETFOREGROUND (0x10000).
+        opts2 := BuildTopmostMsgBoxOptions("0x50010 Owner0x999999 Owner123", hwnd)
+        if (InStr(opts2, "0x40000") || InStr(opts2, "0x10000")
+            || RegExMatch(opts2, "i)(?:^|\s)Owner(?:123|0x999999)(?:\s|$)")
+            || !RegExMatch(opts2, "(?:^|\s)Owner" hwnd "(?:\s|$)"))
+            return false
+        ; Hidden owner must not be attached as Owner<hwnd>.
+        g.Hide()
+        optsHidden := BuildTopmostMsgBoxOptions("Icon!", hwnd)
+        if InStr(optsHidden, "Owner" hwnd)
+            return false
+        return true
+    } finally {
+        try g.Destroy()
+    }
+}
+
+CheckSelectAreaEarlyExits() {
+    global CAPTURE_CANCELLED
+    oldCancelled := IsSet(CAPTURE_CANCELLED) ? CAPTURE_CANCELLED : false
+    try {
+        CAPTURE_CANCELLED := true
+        resEsc := SelectArea(false)
+        CAPTURE_CANCELLED := false
+        resNotPressed := SelectArea(false)
+        return IsObject(resEsc) && resEsc.reason == "esc"
+            && IsObject(resNotPressed) && resNotPressed.reason == "not_pressed"
+    } finally {
+        CAPTURE_CANCELLED := oldCancelled
     }
 }
 
@@ -920,7 +1035,11 @@ CheckOcrInputPreprocessing() {
 }
 
 CheckAnnotationTools() {
-    global ClipWins, WINDOW_BORDER_WIDTH, WINDOW_BORDER_COLOR, UNDO_MAX
+    global ClipWins, WINDOW_BORDER_WIDTH, WINDOW_BORDER_COLOR, UNDO_MAX, MINI_SIZE, MINI_OPACITY
+    if !IsSet(MINI_SIZE)
+        MINI_SIZE := 80
+    if !IsSet(MINI_OPACITY)
+        MINI_OPACITY := 128
     oldBorderW := IsSet(WINDOW_BORDER_WIDTH) ? WINDOW_BORDER_WIDTH : 1
     oldBorderColor := IsSet(WINDOW_BORDER_COLOR) ? WINDOW_BORDER_COLOR : "000000"
     oldUndoMax := IsSet(UNDO_MAX) ? UNDO_MAX : 5
@@ -1157,7 +1276,94 @@ CheckAnnotationTools() {
 
             SCW_Undo(clipHwnd)
             if !(info.pBitmap == initClip && info.AnnotSeq == 1 && info.UndoStack.Length == 0 && info.UndoSeqStack.Length == 0
+                && info.RedoStack.Length == 1 && info.RedoSeqStack.Length == 1
                 && info.bitmapRevision == 2 && Gdip_GetPixel(info.pBitmap, 10, 10) == 0xFF112233)
+                return false
+
+            ; Failed redo must roll back without corrupting either stack.
+            info.picCtrl := failCtrl
+            failedRedo := false
+            try {
+                SCW_Redo(clipHwnd)
+            } catch as e {
+                failedRedo := InStr(e.Message, "simulated UI error") > 0
+            } finally {
+                info.picCtrl := realPicCtrl
+            }
+            if (!failedRedo || info.pBitmap != initClip || info.AnnotSeq != 1 || info.UndoStack.Length != 0 || info.RedoStack.Length != 1)
+                return false
+
+            SCW_Redo(clipHwnd)
+            if !(info.pBitmap == nextClip && info.AnnotSeq == 2 && info.UndoStack.Length == 1 && info.UndoSeqStack.Length == 1
+                && info.RedoStack.Length == 0 && info.RedoSeqStack.Length == 0
+                && info.bitmapRevision == 3 && Gdip_GetPixel(info.pBitmap, 10, 10) == 0xFFFF0000)
+                return false
+
+            ; Undo followed by a new commit must clear the redo stack.
+            SCW_Undo(clipHwnd)
+            if (info.RedoStack.Length != 1)
+                return false
+            thirdClip := Gdip_CreateBitmap(40, 40)
+            gThird := thirdClip ? Gdip_GraphicsFromImage(thirdClip) : 0
+            if (!thirdClip || !gThird) {
+                if thirdClip
+                    try Gdip_DisposeImage(thirdClip)
+                return false
+            }
+            Gdip_SetCompositingMode(gThird, 1)
+            Gdip_FillRectangle(gThird, bRed, 0, 0, 40, 40)
+            Gdip_DeleteGraphics(gThird)
+            CommitClipBitmapUpdate(info, thirdClip, true, 3, info.bitmapRevision)
+            if !(info.pBitmap == thirdClip && info.AnnotSeq == 3 && info.UndoStack.Length == 1 && info.RedoStack.Length == 0 && info.RedoSeqStack.Length == 0)
+                return false
+
+            ; Zoom and opacity clamp/display helpers + minimize/restore state preservation.
+            if (ClampClipScalePct(10) != 50 || ClampClipScalePct(250) != 200 || ClampClipScalePct(115) != 120
+                || ClampClipOpacityPct(5) != 30 || ClampClipOpacityPct(140) != 100 || ClampClipOpacityPct(64) != 60)
+                return false
+            disp150 := GetClipDisplaySize(100, 80, 150)
+            dispNarrow := GetClipDisplaySize(10, 200, 50)
+            dispUp13 := GetClipDisplaySize(13, 200, 110)
+            if (disp150.w != 150 || disp150.h != 120 || dispNarrow.w != 10 || dispNarrow.h != 200
+                || !dispNarrow.clampedAtMin || dispNarrow.actualPct != 100
+                || dispUp13.clampedAtMin || dispUp13.actualPct != 110)
+                return false
+            if (!SCW_AdjustZoom(20, clipHwnd) || info.scalePct != 120)
+                return false
+            if (!SCW_AdjustOpacity(-30, clipHwnd) || info.opacityPct != 70)
+                return false
+            MinimizeClipWin(clipHwnd, info)
+            if (!info.IsMinimized || SCW_AdjustZoom(10, clipHwnd) || SCW_AdjustOpacity(-10, clipHwnd))
+                return false
+            RestoreClipWin(clipHwnd, info)
+            if (info.IsMinimized || info.scalePct != 120 || info.opacityPct != 70)
+                return false
+
+            ; Updating bitmap while zoomed to 50% must keep the native 40x40 HBITMAP intact (no downscale blur).
+            if (!SCW_AdjustZoom(-70, clipHwnd) || info.scalePct != 50)
+                return false
+            SCW_Undo(clipHwnd)
+            info.picCtrl.GetPos(, , &zoomPicW, &zoomPicH)
+            hStoredBmp := SendMessage(0x0173, 0, 0, info.picCtrl.Hwnd) ; STM_GETIMAGE IMAGE_BITMAP
+            bmInfo := Buffer(32, 0)
+            if (!hStoredBmp || !DllCall("GetObjectW", "Ptr", hStoredBmp, "Int", 32, "Ptr", bmInfo.Ptr))
+                return false
+            if (zoomPicW != 20 || zoomPicH != 20 || NumGet(bmInfo, 4, "Int") != 40 || NumGet(bmInfo, 8, "Int") != 40)
+                return false
+
+            ; Toolbar GUI reuse across hide/show (hidden top-level window must not be recreated).
+            global CLIP_TOOLBAR_GUI, CLIP_TOOLBAR_HWND, CLIP_TOOLBAR_TARGET_HWND
+            tb1 := EnsureClipToolbarGui()
+            tbHwnd1 := tb1.Hwnd
+            HideClipToolbar()
+            tb2 := EnsureClipToolbarGui()
+            tbReused := (tb2.Hwnd == tbHwnd1)
+            HideClipToolbar()
+            try CLIP_TOOLBAR_GUI.Destroy()
+            CLIP_TOOLBAR_GUI := 0
+            CLIP_TOOLBAR_HWND := 0
+            CLIP_TOOLBAR_TARGET_HWND := 0
+            if !tbReused
                 return false
 
             ; Modifier-key shortcut resolution across non-AltGr (US/Korean) and AltGr (UK/EU) layouts.
@@ -1461,7 +1667,7 @@ CheckEditToolStyleSettings() {
 
 CheckClipboardAndOutputQuality() {
     token := 0
-    src := 0, outOrig := 0, outScaled := 0, decoded := 0
+    src := 0, outOrig := 0, outScaled := 0, outBorderOrig := 0, outBorderScaled := 0, outBorderOff := 0, decoded := 0
     gSrc := 0, bWhite := 0, bAccent := 0, pPen := 0
     pStream := 0, hMem := 0
     userClipBak := { ok: false, data: "" }
@@ -1485,6 +1691,8 @@ CheckClipboardAndOutputQuality() {
         Gdip_DrawRectangle(gSrc, pPen, 0, 0, 63, 31)
         Gdip_FillRectangle(gSrc, bAccent, 8, 8, 24, 14)
         Gdip_DeleteGraphics(gSrc), gSrc := 0
+        ; Include a semi-transparent pixel to verify LockBits preserves non-premultiplied ARGB bit-for-bit.
+        Gdip_SetPixel(src, 40, 12, 0x7F118DC7)
 
         outOrig := CreateOutputBitmap(src, 0)
         if (!outOrig || outOrig == src || Gdip_GetImageWidth(outOrig) != 64 || Gdip_GetImageHeight(outOrig) != 32)
@@ -1500,6 +1708,35 @@ CheckClipboardAndOutputQuality() {
 
         outScaled := CreateOutputBitmap(src, 400)
         if (!outScaled || Gdip_GetImageWidth(outScaled) != 400 || Gdip_GetImageHeight(outScaled) != 200)
+            return false
+
+        outBorderOrig := CreateOutputBitmap(src, 0, true, "E53935", 2)
+        if (!outBorderOrig || Gdip_GetImageWidth(outBorderOrig) != 68 || Gdip_GetImageHeight(outBorderOrig) != 36)
+            return false
+        loop 36 {
+            yy := A_Index - 1
+            loop 68 {
+                xx := A_Index - 1
+                isFrame := (xx < 2 || xx >= 66 || yy < 2 || yy >= 34)
+                expectedPx := isFrame ? 0xFFE53935 : Gdip_GetPixel(src, xx - 2, yy - 2)
+                if (Gdip_GetPixel(outBorderOrig, xx, yy) != expectedPx)
+                    return false
+            }
+        }
+
+        outBorderScaled := CreateOutputBitmap(src, 400, true, "000000", 1)
+        if (!outBorderScaled || Gdip_GetImageWidth(outBorderScaled) != 402 || Gdip_GetImageHeight(outBorderScaled) != 202)
+            return false
+        if (Gdip_GetPixel(outBorderScaled, 0, 0) != 0xFF000000
+            || Gdip_GetPixel(outBorderScaled, 401, 0) != 0xFF000000
+            || Gdip_GetPixel(outBorderScaled, 0, 201) != 0xFF000000
+            || Gdip_GetPixel(outBorderScaled, 401, 201) != 0xFF000000
+            || Gdip_GetPixel(outBorderScaled, 200, 0) != 0xFF000000
+            || Gdip_GetPixel(outBorderScaled, 200, 201) != 0xFF000000)
+            return false
+
+        outBorderOff := CreateOutputBitmap(src, 0, "0", "E53935", 3)
+        if (!outBorderOff || Gdip_GetImageWidth(outBorderOff) != 64 || Gdip_GetImageHeight(outBorderOff) != 32)
             return false
 
         pngBuf := EncodeBitmapToPngBuffer(src)
@@ -1635,6 +1872,12 @@ CheckClipboardAndOutputQuality() {
         DisposeClipboardBackup(userClipBak)
         if decoded
             try Gdip_DisposeImage(decoded)
+        if outBorderOff
+            try Gdip_DisposeImage(outBorderOff)
+        if outBorderScaled
+            try Gdip_DisposeImage(outBorderScaled)
+        if outBorderOrig
+            try Gdip_DisposeImage(outBorderOrig)
         if outScaled
             try Gdip_DisposeImage(outScaled)
         if outOrig

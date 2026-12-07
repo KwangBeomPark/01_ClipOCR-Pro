@@ -188,7 +188,7 @@ CommitClipBitmapUpdate(winInfo, nextBitmap, recordUndo := false, nextSeq := -1, 
         curRev := winInfo.HasProp("bitmapRevision") ? winInfo.bitmapRevision : 0
         if (expectedRevision >= 0 && curRev != expectedRevision)
             throw Error("Clip image changed during annotation")
-        winInfo.picCtrl.Value := "HBITMAP:*" hBitmap
+        winInfo.picCtrl.Value := "*w0 *h0 HBITMAP:*" hBitmap
         winInfo.bitmapRevision := curRev + 1
         if recordUndo {
             prevBitmap := winInfo.pBitmap
@@ -206,6 +206,13 @@ CommitClipBitmapUpdate(winInfo, nextBitmap, recordUndo := false, nextSeq := -1, 
                 if (winInfo.UndoSeqStack.Length > UNDO_MAX)
                     winInfo.UndoSeqStack.RemoveAt(1)
             }
+            if winInfo.HasProp("RedoStack") {
+                for _, staleRedoBmp in winInfo.RedoStack
+                    try Gdip_DisposeImage(staleRedoBmp)
+                winInfo.RedoStack := []
+            }
+            if winInfo.HasProp("RedoSeqStack")
+                winInfo.RedoSeqStack := []
         }
     } finally {
         DllCall("DeleteObject", "ptr", hBitmap)
@@ -360,7 +367,7 @@ SCW_ApplyAnnotation(hwnd, mode) {
         pt2 := MapScreenPointToBitmap(vec.x2, vec.y2, picX, picY, picW, picH, winInfo.w, winInfo.h)
         ax1 := pt1.x, ay1 := pt1.y
         ax2 := pt2.x, ay2 := pt2.y
-        if (Sqrt((ax2 - ax1) ** 2 + (ay2 - ay1) ** 2) < 4)
+        if (Sqrt((ax2 - ax1) ** 2 + (ay2 - ay1) ** 2) < 2)
             return
     }
 
@@ -452,13 +459,14 @@ SCW_ApplyAnnotation(hwnd, mode) {
     }
 }
 
-StartAnnotationMode(mode) {
+StartAnnotationMode(mode, targetHwnd := 0) {
     global ANNOTATION_MODE, ANNOTATION_TARGET_HWND, RightClickedHwnd
-    if !ClipWins.Has(RightClickedHwnd)
+    hwnd := targetHwnd ? targetHwnd : RightClickedHwnd
+    if !ClipWins.Has(hwnd)
         return
 
     ANNOTATION_MODE := mode
-    ANNOTATION_TARGET_HWND := RightClickedHwnd
+    ANNOTATION_TARGET_HWND := hwnd
     WinActivate("ahk_id " ANNOTATION_TARGET_HWND)
     if (mode == "Text" || mode == "Number")
         ToolTip("✍️ 주석을 추가할 위치를 마우스로 클릭하세요.`r`n✍️ Click on the clip to place it.")

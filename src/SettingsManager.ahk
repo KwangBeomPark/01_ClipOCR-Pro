@@ -11,7 +11,7 @@ global CONFIG_FILE := CONFIG_DIR "\config.ini"
 
 GetSettingSection(key) {
     switch key {
-        case "SaveImageFormat", "JpegQuality":
+        case "SaveImageFormat", "JpegQuality", "OutputImageBorder":
             return "Image"
         case "TranslateLang", "TranslateHotkey", "TextTranslateFontSize", "ImageTranslateLangs", "TranslateConsent":
             return "Translation"
@@ -21,7 +21,7 @@ GetSettingSection(key) {
             "AnnotNumberBgColor", "AnnotTextColor", "AnnotLineWidth", "AnnotNumberPinRadius",
             "AnnotTextFontSize", "AnnotTextBold":
             return "Annotation"
-        case "MigratedFromRegistry":
+        case "MigratedFromRegistry", "QuickStartShown":
             return "System"
         default:
             return "General"

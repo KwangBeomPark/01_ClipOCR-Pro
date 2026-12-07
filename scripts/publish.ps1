@@ -107,11 +107,31 @@ try {
         }
     }
 
-    # Release notes carry the signing facts from the manifest and any gate waiver, so the release
-    # page records how the build was produced instead of only its version.
-    $notesLines = @(
-        "Release $tag",
-        "",
+    # Release notes carry short user-facing highlights plus signing provenance from the manifest,
+    # so both GitHub Releases and the in-app About summary show what changed and how it was built.
+    $highlightLines = @()
+    $customNotesFile = Join-Path $repoRoot "docs\release-notes\$tag.md"
+    if (Test-Path -LiteralPath $customNotesFile -PathType Leaf) {
+        $highlightLines = @(Get-Content -LiteralPath $customNotesFile -Encoding UTF8 |
+            ForEach-Object { $_.Trim() } |
+            Where-Object { $_ -ne "" } |
+            Select-Object -First 3)
+    } else {
+        $logQuery = Invoke-Native git @("log", "-n", "3", "--pretty=format:%s")
+        if ($logQuery.ExitCode -eq 0 -and $logQuery.StdOut.Count -gt 0) {
+            $highlightLines = @($logQuery.StdOut |
+                ForEach-Object { $_.Trim() } |
+                Where-Object { $_ -ne "" } |
+                Select-Object -First 3 |
+                ForEach-Object { "- $_" })
+        }
+    }
+    $notesLines = @("Release $tag", "")
+    if ($highlightLines.Count -gt 0) {
+        $notesLines += $highlightLines
+        $notesLines += ""
+    }
+    $notesLines += @(
         "Commit: $targetCommit",
         "Signed: $(if ($manifestData.signed) { 'yes' } else { 'no' })",
         "Timestamp: $($manifestData.timestampType)",
