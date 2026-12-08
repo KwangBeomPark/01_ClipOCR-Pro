@@ -218,6 +218,9 @@ CommitClipBitmapUpdate(winInfo, nextBitmap, recordUndo := false, nextSeq := -1, 
         DllCall("DeleteObject", "ptr", hBitmap)
         Critical(prevCritical)
     }
+    if recordUndo {
+        try UpdateClipToolbarState()
+    }
 }
 
 ApplyMosaicRegion(pGraphics, pBitmap, rx, ry, rw, rh) {
@@ -476,7 +479,7 @@ StartAnnotationMode(mode, targetHwnd := 0, sticky := false) {
     ANNOTATION_STICKY := !!(sticky && mode == "Number")
     if (CLI_MODE == "" && !WinActive("ahk_id " ANNOTATION_TARGET_HWND))
         WinActivate("ahk_id " ANNOTATION_TARGET_HWND)
-    UpdateClipToolbarNumberHighlight()
+    UpdateClipToolbarState()
     if (ANNOTATION_STICKY) {
         if (CLI_MODE == "") {
             ToolTip("① 번호 연속 찍기 ON — 클릭마다 번호 추가 (Esc 또는 ① 재클릭으로 종료)`r`n① Number pin continuous ON — Click to stamp (Esc or click ① to exit)")
@@ -501,7 +504,7 @@ ClearAnnotationMode() {
     ANNOTATION_TARGET_HWND := 0
     ANNOTATION_STICKY := false
     ToolTip()
-    UpdateClipToolbarNumberHighlight()
+    UpdateClipToolbarState()
 }
 
 ; ── Edit Tools (Annotation Style) helpers, drawing & persistence ──

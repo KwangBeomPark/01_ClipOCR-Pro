@@ -1351,13 +1351,13 @@ CheckAnnotationTools() {
             if (zoomPicW != 20 || zoomPicH != 20 || NumGet(bmInfo, 4, "Int") != 40 || NumGet(bmInfo, 8, "Int") != 40)
                 return false
 
-            ; Toolbar GUI reuse across hide/show, 11-button color/tooltip specs, and Number sticky toggle lifecycle.
-            global CLIP_TOOLBAR_GUI, CLIP_TOOLBAR_HWND, CLIP_TOOLBAR_TARGET_HWND, CLIP_TOOLBAR_BTNS, CLIP_TOOLBAR_NUMBER_BTN
+            ; Toolbar GUI reuse across hide/show, 12-button specs (incl. Text), active-tool highlight, Undo/Redo gray state, and Number sticky toggle.
+            global CLIP_TOOLBAR_GUI, CLIP_TOOLBAR_HWND, CLIP_TOOLBAR_TARGET_HWND, CLIP_TOOLBAR_BTNS
             global ANNOTATION_MODE, ANNOTATION_TARGET_HWND, ANNOTATION_STICKY
             specs := GetClipToolbarButtonSpecs()
-            if (specs.Length != 11)
+            if (specs.Length != 12)
                 return false
-            hasRed := false, hasYellow := false, hasGreen := false, hasNumber := false
+            hasRed := false, hasYellow := false, hasGreen := false, hasNumber := false, hasText := false
             for _, sp in specs {
                 if (sp.tip == "" || sp.col == "")
                     return false
@@ -1369,47 +1369,93 @@ CheckAnnotationTools() {
                     hasGreen := true
                 else if (sp.act == "Number")
                     hasNumber := true
+                else if (sp.act == "Text")
+                    hasText := true
             }
-            if !(hasRed && hasYellow && hasGreen && hasNumber)
+            if !(hasRed && hasYellow && hasGreen && hasNumber && hasText)
                 return false
+
+            FindToolbarBtn(actName) {
+                for _, bInfo in CLIP_TOOLBAR_BTNS {
+                    if (bInfo.act == actName)
+                        return bInfo
+                }
+                return 0
+            }
+
+            ; Query real Win32 Static control text & background COLORREFs via WM_CTLCOLORSTATIC (0x0138).
+            CheckToolbarBtnColors(tbHwnd, ctrlObj, expectedBgHex, expectedTextHex) {
+                hdc := DllCall("Gdi32\CreateCompatibleDC", "Ptr", 0, "Ptr")
+                if !hdc
+                    return false
+                try {
+                    SendMessage(0x0138, hdc, ctrlObj.Hwnd, tbHwnd)
+                    actualText := DllCall("Gdi32\GetTextColor", "Ptr", hdc, "UInt")
+                    actualBg := DllCall("Gdi32\GetBkColor", "Ptr", hdc, "UInt")
+                    return actualBg == HexColorToColorRef(expectedBgHex)
+                        && actualText == HexColorToColorRef(expectedTextHex)
+                } finally {
+                    DllCall("Gdi32\DeleteDC", "Ptr", hdc)
+                }
+            }
 
             tb1 := EnsureClipToolbarGui()
             tbHwnd1 := tb1.Hwnd
-            if (CLIP_TOOLBAR_BTNS.Count != 11 || !IsObject(CLIP_TOOLBAR_NUMBER_BTN))
+            btnNum := FindToolbarBtn("Number")
+            btnText := FindToolbarBtn("Text")
+            btnUndo := FindToolbarBtn("undo")
+            btnRedo := FindToolbarBtn("redo")
+            if (CLIP_TOOLBAR_BTNS.Count != 12 || !IsObject(btnNum) || !IsObject(btnText) || !IsObject(btnUndo) || !IsObject(btnRedo))
                 return false
             CLIP_TOOLBAR_TARGET_HWND := clipHwnd
-            ; Sticky Number toggle ON -> click stamps a pin while keeping sticky mode active.
+            UpdateClipToolbarState()
+            ; After SCW_Undo above, UndoStack is empty (gray) and RedoStack has 1 item (white).
+            if (!CheckToolbarBtnColors(tbHwnd1, btnUndo.ctrl, "2D2D35", "52525B")
+                || !CheckToolbarBtnColors(tbHwnd1, btnRedo.ctrl, "2D2D35", "FFFFFF"))
+                return false
+            ; Sticky Number toggle ON -> vivid blue highlight; click stamps a pin (enables Undo, disables Redo) while keeping sticky mode active.
             HandleClipToolbarAction("Number")
-            if !(ANNOTATION_STICKY && ANNOTATION_MODE == "Number" && ANNOTATION_TARGET_HWND == clipHwnd)
+            if !(ANNOTATION_STICKY && ANNOTATION_MODE == "Number" && ANNOTATION_TARGET_HWND == clipHwnd
+                && CheckToolbarBtnColors(tbHwnd1, btnNum.ctrl, "1D4ED8", "FFFFFF"))
                 return false
             seqBeforeStamp := info.AnnotSeq
             WM_LBUTTONDOWN(0, 0, 0x0201, clipHwnd)
-            if !(ANNOTATION_STICKY && ANNOTATION_MODE == "Number" && ANNOTATION_TARGET_HWND == clipHwnd && info.AnnotSeq == seqBeforeStamp + 1)
+            if !(ANNOTATION_STICKY && ANNOTATION_MODE == "Number" && ANNOTATION_TARGET_HWND == clipHwnd
+                && info.AnnotSeq == seqBeforeStamp + 1
+                && CheckToolbarBtnColors(tbHwnd1, btnUndo.ctrl, "2D2D35", "FFFFFF")
+                && CheckToolbarBtnColors(tbHwnd1, btnRedo.ctrl, "2D2D35", "52525B"))
                 return false
-            ; Undo/redo actions must preserve sticky Number mode (without touching the live clipboard).
+            ; Undo/redo actions preserve sticky Number mode and flip Undo/Redo gray states accurately.
             HandleClipToolbarAction("undo")
-            if !(ANNOTATION_STICKY && ANNOTATION_MODE == "Number" && info.AnnotSeq == seqBeforeStamp)
+            if !(ANNOTATION_STICKY && ANNOTATION_MODE == "Number" && info.AnnotSeq == seqBeforeStamp
+                && CheckToolbarBtnColors(tbHwnd1, btnUndo.ctrl, "2D2D35", "52525B")
+                && CheckToolbarBtnColors(tbHwnd1, btnRedo.ctrl, "2D2D35", "FFFFFF"))
                 return false
             HandleClipToolbarAction("redo")
-            if !(ANNOTATION_STICKY && ANNOTATION_MODE == "Number" && info.AnnotSeq == seqBeforeStamp + 1)
+            if !(ANNOTATION_STICKY && ANNOTATION_MODE == "Number" && info.AnnotSeq == seqBeforeStamp + 1
+                && CheckToolbarBtnColors(tbHwnd1, btnUndo.ctrl, "2D2D35", "FFFFFF")
+                && CheckToolbarBtnColors(tbHwnd1, btnRedo.ctrl, "2D2D35", "52525B"))
                 return false
-            ; Esc (SCW_CloseWin) clears annotation mode without closing the clip window.
+            ; Esc (SCW_CloseWin) clears annotation mode without closing the clip window and restores idle button state.
             SCW_CloseWin(clipHwnd)
-            if (ANNOTATION_STICKY || ANNOTATION_MODE != "" || !ClipWins.Has(clipHwnd))
+            if (ANNOTATION_STICKY || ANNOTATION_MODE != "" || !ClipWins.Has(clipHwnd)
+                || !CheckToolbarBtnColors(tbHwnd1, btnNum.ctrl, "2D2D35", "38BDF8"))
                 return false
             ; Re-clicking Number toggles OFF via ClearAnnotationMode.
             HandleClipToolbarAction("Number")
             HandleClipToolbarAction("Number")
             if (ANNOTATION_STICKY || ANNOTATION_MODE != "" || ANNOTATION_TARGET_HWND != 0)
                 return false
-            ; Switching to another tool (e.g. Yellow) turns off sticky mode and activates 1-shot mode.
+            ; Switching to Text highlights the Text button (1-shot slate) and clears sticky mode.
             HandleClipToolbarAction("Number")
-            HandleClipToolbarAction("Yellow")
-            if (ANNOTATION_STICKY || ANNOTATION_MODE != "Yellow" || ANNOTATION_TARGET_HWND != clipHwnd)
+            HandleClipToolbarAction("Text")
+            if (ANNOTATION_STICKY || ANNOTATION_MODE != "Text" || ANNOTATION_TARGET_HWND != clipHwnd
+                || !CheckToolbarBtnColors(tbHwnd1, btnText.ctrl, "475569", "C084FC")
+                || !CheckToolbarBtnColors(tbHwnd1, btnNum.ctrl, "2D2D35", "38BDF8"))
                 return false
             ; HideClipToolbar must NOT clear a non-sticky 1-shot annotation mode, but MUST clear sticky mode.
             HideClipToolbar()
-            if (ANNOTATION_MODE != "Yellow")
+            if (ANNOTATION_MODE != "Text")
                 return false
             CLIP_TOOLBAR_TARGET_HWND := clipHwnd
             HandleClipToolbarAction("Number")
@@ -1432,7 +1478,6 @@ CheckAnnotationTools() {
             CLIP_TOOLBAR_HWND := 0
             CLIP_TOOLBAR_TARGET_HWND := 0
             CLIP_TOOLBAR_BTNS := Map()
-            CLIP_TOOLBAR_NUMBER_BTN := 0
             if !tbReused
                 return false
 
