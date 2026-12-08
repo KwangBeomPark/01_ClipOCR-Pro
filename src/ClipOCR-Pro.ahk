@@ -8,7 +8,7 @@
 ; so --health-check and --ocr-file never terminate a running tray instance.
 #SingleInstance Off
 ;@Ahk2Exe-SetMainIcon ..\assets\ClipOCR-Pro.ico
-;@Ahk2Exe-SetVersion 1.7.7.0
+;@Ahk2Exe-SetVersion 1.7.8.0
 ; CLI modes exit before any window or hotkey exists and must never show a dialog: this runs before
 ; the includes and globals so an error anywhere in startup ends the process with a FAIL line.
 global CLI_MODE := (A_Args.Length > 0 && (A_Args[1] == "--health-check" || A_Args[1] == "--ocr-file")) ? A_Args[1] : ""
@@ -27,7 +27,7 @@ if (CLI_MODE != "")
 
 ; ── App metadata ──
 global APP_NAME := "ClipOCR-Pro"
-global APP_VERSION := "1.7.7"
+global APP_VERSION := "1.7.8"
 global APP_ICON_PATH := A_IsCompiled ? A_ScriptFullPath : A_ScriptDir "\..\assets\ClipOCR-Pro.ico"
 global APP_SOURCE_ICON_PATH := A_ScriptDir "\..\assets\ClipOCR-Pro.ico"
 global GITHUB_RELEASES_URL := "https://github.com/KwangBeomPark/01_ClipOCR-Pro/releases"
@@ -80,6 +80,12 @@ global CLIP_TOOLBAR_GUI := 0
 global CLIP_TOOLBAR_HWND := 0
 global CLIP_TOOLBAR_TARGET_HWND := 0
 global CLIP_TOOLBAR_ENABLED := true
+global CLIP_TOOLBAR_BTNS := Map()
+global CLIP_TOOLBAR_HOVER_HWND := 0
+global CLIP_TOOLBAR_NUMBER_BTN := 0
+global ANNOTATION_MODE := ""
+global ANNOTATION_TARGET_HWND := 0
+global ANNOTATION_STICKY := false
 global OUTPUT_IMAGE_BORDER := false
 
 ; Callable before the globals above exist (CLI error handlers run that early).
@@ -323,8 +329,6 @@ global OcrResultPopupHwnd := 0
 global OCR_EXTRACT_SEQ := 0
 global DashboardHwnd := 0
 global ManualHwnd := 0
-global ANNOTATION_MODE := ""
-global ANNOTATION_TARGET_HWND := 0
 global TEXT_SOURCE_LAST_HWND := 0
 global TEMP_FILES := []
 global UPDATE_CHECK_STATE := { status: "idle", latestVersion: "", releaseUrl: GITHUB_RELEASES_URL,
@@ -597,6 +601,7 @@ OnMessage(0x0203, WM_LBUTTONDOWN)     ; WM_LBUTTONDBLCLK (double click)
 OnMessage(0x0204, WM_RBUTTONDOWN)     ; WM_RBUTTONDOWN (right click)
 OnMessage(0x0006, WM_ACTIVATE)        ; WM_ACTIVATE (sync floating mini toolbar)
 OnMessage(0x0232, WM_EXITSIZEMOVE)    ; WM_EXITSIZEMOVE (reposition mini toolbar after drag)
+OnMessage(0x0200, WM_MOUSEMOVE_TOOLBAR) ; WM_MOUSEMOVE (mini toolbar hover tooltips)
 
 ; Hotkeys
 $^#0:: EstimateOutlookWebMailSize()
@@ -1323,10 +1328,30 @@ SCW_AdjustOpacity(deltaPct, targetHwnd := 0) {
     return true
 }
 
+GetClipToolbarButtonSpecs() {
+    return [
+        { txt: "OCR", w: 36, act: "ocr", col: "E2E8F0", font: "s8 Bold", tip: "텍스트 추출 · Extract Text" },
+        { txt: "□", w: 26, act: "Red", col: "FF5252", font: "s11 Bold", tip: "빨간 박스 · Red Box (Shift+Drag)" },
+        { txt: "█", w: 26, act: "Yellow", col: "FACC15", font: "s9", tip: "노란 형광 · Yellow Highlight (Ctrl+Drag)" },
+        { txt: "█", w: 26, act: "Green", col: "4ADE80", font: "s9", tip: "초록 형광 · Green Highlight (Alt+Drag)" },
+        { txt: "➡", w: 26, act: "Arrow", col: "FB923C", font: "s10", tip: "화살표 · Arrow (Shift+Alt+Drag)" },
+        { txt: "①", w: 26, act: "Number", col: "38BDF8", font: "s10 Bold", tip: "번호 핀 (연속 토글) · Number Pin (Ctrl+Alt+Click)" },
+        { txt: "▒", w: 26, act: "Mosaic", col: "CBD5E1", font: "s10", tip: "모자이크 · Mosaic" },
+        { txt: "↩", w: 26, act: "undo", col: "FFFFFF", font: "s10", tip: "실행 취소 · Undo (Ctrl+Z)" },
+        { txt: "↪", w: 26, act: "redo", col: "FFFFFF", font: "s10", tip: "다시 실행 · Redo (Ctrl+Y)" },
+        { txt: "📋", w: 26, act: "copy", col: "FFFFFF", font: "s9", tip: "복사 · Copy (Ctrl+C)" },
+        { txt: "×", w: 22, act: "hide", col: "A1A1AA", font: "s10 Bold", tip: "툴바 숨기기 · Hide Toolbar (T)" }
+    ]
+}
+
 EnsureClipToolbarGui() {
-    global CLIP_TOOLBAR_GUI, CLIP_TOOLBAR_HWND
+    global CLIP_TOOLBAR_GUI, CLIP_TOOLBAR_HWND, CLIP_TOOLBAR_BTNS, CLIP_TOOLBAR_NUMBER_BTN
     if (IsObject(CLIP_TOOLBAR_GUI) && CLIP_TOOLBAR_HWND && DllCall("User32\IsWindow", "Ptr", CLIP_TOOLBAR_HWND, "Int"))
         return CLIP_TOOLBAR_GUI
+
+    HideClipToolbarHoverTip()
+    CLIP_TOOLBAR_BTNS := Map()
+    CLIP_TOOLBAR_NUMBER_BTN := 0
 
     tb := Gui("+AlwaysOnTop -Caption +ToolWindow +Border -DPIScale +E0x08000000", "ClipOCRToolbar")
     tb.BackColor := "1E1E24"
@@ -1334,17 +1359,7 @@ EnsureClipToolbarGui() {
     tb.MarginX := 0
     tb.MarginY := 0
 
-    btns := [
-        { txt: "OCR", w: 36, act: "ocr" },
-        { txt: "▢", w: 26, act: "Red" },
-        { txt: "➡", w: 26, act: "Arrow" },
-        { txt: "🔢", w: 28, act: "Number" },
-        { txt: "🌫", w: 26, act: "Mosaic" },
-        { txt: "↩", w: 26, act: "undo" },
-        { txt: "↪", w: 26, act: "redo" },
-        { txt: "📋", w: 26, act: "copy" },
-        { txt: "×", w: 22, act: "hide" }
-    ]
+    btns := GetClipToolbarButtonSpecs()
 
     BindToolbarAction(actName) {
         return (*) => HandleClipToolbarAction(actName)
@@ -1352,19 +1367,87 @@ EnsureClipToolbarGui() {
 
     xPos := 4
     for _, spec in btns {
-        ctrl := tb.Add("Text", "x" xPos " y3 w" spec.w " h24 Center +0x200 Background2D2D35 cFFFFFF", spec.txt)
+        ctrl := tb.Add("Text", "x" xPos " y3 w" spec.w " h24 Center +0x200 Background2D2D35 c" spec.col, spec.txt)
+        ctrl.SetFont(spec.font, "Segoe UI")
         ctrl.OnEvent("Click", BindToolbarAction(spec.act))
+        CLIP_TOOLBAR_BTNS[ctrl.Hwnd] := { act: spec.act, tip: spec.tip, col: spec.col, ctrl: ctrl }
+        if (spec.act == "Number")
+            CLIP_TOOLBAR_NUMBER_BTN := ctrl
         xPos += spec.w + 3
     }
     tb.tbWidth := xPos + 1
     tb.tbHeight := 30
     CLIP_TOOLBAR_GUI := tb
     CLIP_TOOLBAR_HWND := tb.Hwnd
+    UpdateClipToolbarNumberHighlight()
     return tb
 }
 
+UpdateClipToolbarNumberHighlight() {
+    global CLIP_TOOLBAR_NUMBER_BTN, CLIP_TOOLBAR_HWND, CLIP_TOOLBAR_TARGET_HWND, CLIP_TOOLBAR_BTNS
+    global ANNOTATION_STICKY, ANNOTATION_MODE, ANNOTATION_TARGET_HWND
+    if (!IsObject(CLIP_TOOLBAR_NUMBER_BTN) || !CLIP_TOOLBAR_HWND || !DllCall("User32\IsWindow", "Ptr", CLIP_TOOLBAR_HWND, "Int"))
+        return
+    isActive := (ANNOTATION_STICKY && ANNOTATION_MODE == "Number" && ANNOTATION_TARGET_HWND != 0
+        && ANNOTATION_TARGET_HWND == CLIP_TOOLBAR_TARGET_HWND)
+    idleCol := CLIP_TOOLBAR_BTNS.Has(CLIP_TOOLBAR_NUMBER_BTN.Hwnd) ? CLIP_TOOLBAR_BTNS[CLIP_TOOLBAR_NUMBER_BTN.Hwnd].col : "38BDF8"
+    try {
+        if isActive
+            CLIP_TOOLBAR_NUMBER_BTN.Opt("Background1D4ED8 cFFFFFF")
+        else
+            CLIP_TOOLBAR_NUMBER_BTN.Opt("Background2D2D35 c" idleCol)
+        CLIP_TOOLBAR_NUMBER_BTN.Redraw()
+    }
+}
+
+HideClipToolbarHoverTip() {
+    global CLIP_TOOLBAR_HOVER_HWND
+    SetTimer(PollClipToolbarHover, 0)
+    if CLIP_TOOLBAR_HOVER_HWND {
+        CLIP_TOOLBAR_HOVER_HWND := 0
+        ToolTip(, , , 3)
+    }
+}
+
+PollClipToolbarHover() {
+    global CLIP_TOOLBAR_HWND, CLIP_TOOLBAR_BTNS
+    if (!CLIP_TOOLBAR_HWND || !DllCall("User32\IsWindow", "Ptr", CLIP_TOOLBAR_HWND, "Int")
+        || !DllCall("User32\IsWindowVisible", "Ptr", CLIP_TOOLBAR_HWND, "Int")) {
+        HideClipToolbarHoverTip()
+        return
+    }
+    mWin := 0, mCtrl := 0
+    try MouseGetPos(, , &mWin, &mCtrl, 2)
+    if (mWin != CLIP_TOOLBAR_HWND || !CLIP_TOOLBAR_BTNS.Has(mCtrl))
+        HideClipToolbarHoverTip()
+}
+
+WM_MOUSEMOVE_TOOLBAR(wParam, lParam, msg, hwnd) {
+    global CLIP_TOOLBAR_HWND, CLIP_TOOLBAR_BTNS, CLIP_TOOLBAR_HOVER_HWND, CLI_MODE
+    if (CLI_MODE != "" || !CLIP_TOOLBAR_HWND || !CLIP_TOOLBAR_BTNS.Has(hwnd))
+        return
+    if (CLIP_TOOLBAR_HOVER_HWND == hwnd)
+        return
+    info := CLIP_TOOLBAR_BTNS[hwnd]
+    CLIP_TOOLBAR_HOVER_HWND := hwnd
+    try {
+        WinGetPos(&tbX, &tbY, &tbW, &tbH, "ahk_id " CLIP_TOOLBAR_HWND)
+        bx := tbX, by := tbY, bw := 0, bh := 0
+        GetControlScreenRect(hwnd, &bx, &by, &bw, &bh)
+        wa := GetMonitorWorkAreaForWindow(CLIP_TOOLBAR_HWND)
+        tipY := tbY - 26
+        if (tipY < wa.top)
+            tipY := tbY + tbH + 4
+        prevCoord := CoordMode("ToolTip", "Screen")
+        try ToolTip(info.tip, bx, tipY, 3)
+        finally CoordMode("ToolTip", prevCoord)
+    }
+    SetTimer(PollClipToolbarHover, 150)
+}
+
 HandleClipToolbarAction(actName) {
-    global CLIP_TOOLBAR_TARGET_HWND, ClipWins
+    global CLIP_TOOLBAR_TARGET_HWND, ClipWins, ANNOTATION_STICKY, ANNOTATION_MODE, ANNOTATION_TARGET_HWND
+    HideClipToolbarHoverTip()
     if (actName == "hide") {
         ToggleClipToolbar(false)
         return
@@ -1374,16 +1457,24 @@ HandleClipToolbarAction(actName) {
         HideClipToolbar()
         return
     }
-    if (actName == "ocr")
+    if (actName == "ocr") {
+        if ANNOTATION_STICKY
+            ClearAnnotationMode()
         ExtractTextFromClipHwnd(hwnd)
-    else if (actName == "undo")
+    } else if (actName == "undo") {
         SCW_Undo(hwnd)
-    else if (actName == "redo")
+    } else if (actName == "redo") {
         SCW_Redo(hwnd)
-    else if (actName == "copy")
+    } else if (actName == "copy") {
         SCW_Win2Clipboard(hwnd)
-    else
-        StartAnnotationMode(actName, hwnd)
+    } else if (actName == "Number") {
+        if (ANNOTATION_STICKY && ANNOTATION_MODE == "Number" && ANNOTATION_TARGET_HWND == hwnd)
+            ClearAnnotationMode()
+        else
+            StartAnnotationMode("Number", hwnd, true)
+    } else {
+        StartAnnotationMode(actName, hwnd, false)
+    }
 }
 
 GetMonitorWorkAreaForWindow(hwnd) {
@@ -1404,7 +1495,7 @@ GetMonitorWorkAreaForWindow(hwnd) {
 }
 
 ShowClipToolbarFor(hwnd) {
-    global CLI_MODE, CLIP_TOOLBAR_ENABLED, CLIP_TOOLBAR_TARGET_HWND, ClipWins
+    global CLI_MODE, CLIP_TOOLBAR_ENABLED, CLIP_TOOLBAR_TARGET_HWND, ClipWins, ANNOTATION_TARGET_HWND
     if (CLI_MODE != "" || !CLIP_TOOLBAR_ENABLED || !hwnd || !ClipWins.Has(hwnd)) {
         HideClipToolbar()
         return
@@ -1434,12 +1525,18 @@ ShowClipToolbarFor(hwnd) {
     ty := Min(Max(ty, wa.top), Max(wa.top, wa.bottom - outerH))
 
     CLIP_TOOLBAR_TARGET_HWND := hwnd
+    if (ANNOTATION_TARGET_HWND && ANNOTATION_TARGET_HWND != hwnd)
+        ClearAnnotationMode()
     tb.Show("x" tx " y" ty " w" tbClientW " h" tbClientH " NA")
+    UpdateClipToolbarNumberHighlight()
 }
 
 HideClipToolbar() {
-    global CLIP_TOOLBAR_GUI, CLIP_TOOLBAR_TARGET_HWND
+    global CLIP_TOOLBAR_GUI, CLIP_TOOLBAR_TARGET_HWND, ANNOTATION_STICKY
+    HideClipToolbarHoverTip()
     CLIP_TOOLBAR_TARGET_HWND := 0
+    if ANNOTATION_STICKY
+        ClearAnnotationMode()
     if IsObject(CLIP_TOOLBAR_GUI)
         try CLIP_TOOLBAR_GUI.Hide()
 }
@@ -1560,7 +1657,7 @@ RestoreClipWin(hwnd, winInfo) {
 }
 
 CloseClipWin(guiObj) {
-    global CLIP_TOOLBAR_TARGET_HWND
+    global CLIP_TOOLBAR_TARGET_HWND, ANNOTATION_TARGET_HWND
     prevCritical := Critical("On")
     winInfo := 0
     hwnd := 0
@@ -1575,6 +1672,8 @@ CloseClipWin(guiObj) {
         Critical(prevCritical)
     }
 
+    if (hwnd && ANNOTATION_TARGET_HWND == hwnd)
+        ClearAnnotationMode()
     if (hwnd && CLIP_TOOLBAR_TARGET_HWND == hwnd)
         HideClipToolbar()
 
@@ -1600,7 +1699,7 @@ UpdateTrayTip() {
 }
 
 WM_LBUTTONDOWN(wParam, lParam, msg, hwnd) {
-    global ANNOTATION_MODE, ANNOTATION_TARGET_HWND
+    global ANNOTATION_MODE, ANNOTATION_TARGET_HWND, ANNOTATION_STICKY
     if !ClipWins.Has(hwnd)
         return
 
@@ -1611,9 +1710,14 @@ WM_LBUTTONDOWN(wParam, lParam, msg, hwnd) {
 
     if (ANNOTATION_MODE != "" && hwnd == ANNOTATION_TARGET_HWND) {
         mode := ANNOTATION_MODE
-        ANNOTATION_MODE := ""
-        ANNOTATION_TARGET_HWND := 0
-        SetTimer(ClearAnnotationMode, 0)
+        keepSticky := (ANNOTATION_STICKY && mode == "Number")
+        if !keepSticky {
+            ANNOTATION_MODE := ""
+            ANNOTATION_TARGET_HWND := 0
+            ANNOTATION_STICKY := false
+            SetTimer(ClearAnnotationMode, 0)
+            UpdateClipToolbarNumberHighlight()
+        }
         ToolTip()
         SCW_ApplyAnnotation(hwnd, mode)
         return
@@ -2765,8 +2869,13 @@ SCW_Redo(targetHwnd := 0) {
     }
 }
 
-SCW_CloseWin() {
-    hwnd := WinExist("A")
+SCW_CloseWin(targetHwnd := 0) {
+    global ANNOTATION_MODE, ANNOTATION_TARGET_HWND
+    hwnd := targetHwnd ? targetHwnd : WinExist("A")
+    if (ANNOTATION_MODE != "" && ANNOTATION_TARGET_HWND == hwnd) {
+        ClearAnnotationMode()
+        return
+    }
     if ClipWins.Has(hwnd) {
         CloseClipWin(ClipWins[hwnd].gui)
     }

@@ -459,28 +459,49 @@ SCW_ApplyAnnotation(hwnd, mode) {
     }
 }
 
-StartAnnotationMode(mode, targetHwnd := 0) {
-    global ANNOTATION_MODE, ANNOTATION_TARGET_HWND, RightClickedHwnd
+HideAnnotationHintTip() {
+    ToolTip()
+}
+
+StartAnnotationMode(mode, targetHwnd := 0, sticky := false) {
+    global ANNOTATION_MODE, ANNOTATION_TARGET_HWND, ANNOTATION_STICKY, RightClickedHwnd, CLI_MODE
     hwnd := targetHwnd ? targetHwnd : RightClickedHwnd
     if !ClipWins.Has(hwnd)
         return
 
+    SetTimer(HideAnnotationHintTip, 0)
+    SetTimer(ClearAnnotationMode, 0)
     ANNOTATION_MODE := mode
     ANNOTATION_TARGET_HWND := hwnd
-    WinActivate("ahk_id " ANNOTATION_TARGET_HWND)
-    if (mode == "Text" || mode == "Number")
-        ToolTip("✍️ 주석을 추가할 위치를 마우스로 클릭하세요.`r`n✍️ Click on the clip to place it.")
-    else
-        ToolTip("📝 마우스로 영역을 드래그하세요.`r`n📝 Drag an area on the clip.")
-    SetTimer(ClearAnnotationMode, 0)
-    SetTimer(ClearAnnotationMode, -10000)
+    ANNOTATION_STICKY := !!(sticky && mode == "Number")
+    if (CLI_MODE == "" && !WinActive("ahk_id " ANNOTATION_TARGET_HWND))
+        WinActivate("ahk_id " ANNOTATION_TARGET_HWND)
+    UpdateClipToolbarNumberHighlight()
+    if (ANNOTATION_STICKY) {
+        if (CLI_MODE == "") {
+            ToolTip("① 번호 연속 찍기 ON — 클릭마다 번호 추가 (Esc 또는 ① 재클릭으로 종료)`r`n① Number pin continuous ON — Click to stamp (Esc or click ① to exit)")
+            SetTimer(HideAnnotationHintTip, -2600)
+        }
+    } else {
+        if (CLI_MODE == "") {
+            if (mode == "Text" || mode == "Number")
+                ToolTip("✍️ 주석을 추가할 위치를 마우스로 클릭하세요.`r`n✍️ Click on the clip to place it.")
+            else
+                ToolTip("📝 마우스로 영역을 드래그하세요.`r`n📝 Drag an area on the clip.")
+        }
+        SetTimer(ClearAnnotationMode, -10000)
+    }
 }
 
 ClearAnnotationMode() {
-    global ANNOTATION_MODE, ANNOTATION_TARGET_HWND
+    global ANNOTATION_MODE, ANNOTATION_TARGET_HWND, ANNOTATION_STICKY
+    SetTimer(HideAnnotationHintTip, 0)
+    SetTimer(ClearAnnotationMode, 0)
     ANNOTATION_MODE := ""
     ANNOTATION_TARGET_HWND := 0
+    ANNOTATION_STICKY := false
     ToolTip()
+    UpdateClipToolbarNumberHighlight()
 }
 
 ; ── Edit Tools (Annotation Style) helpers, drawing & persistence ──

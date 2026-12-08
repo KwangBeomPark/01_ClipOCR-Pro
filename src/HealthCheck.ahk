@@ -1351,11 +1351,79 @@ CheckAnnotationTools() {
             if (zoomPicW != 20 || zoomPicH != 20 || NumGet(bmInfo, 4, "Int") != 40 || NumGet(bmInfo, 8, "Int") != 40)
                 return false
 
-            ; Toolbar GUI reuse across hide/show (hidden top-level window must not be recreated).
-            global CLIP_TOOLBAR_GUI, CLIP_TOOLBAR_HWND, CLIP_TOOLBAR_TARGET_HWND
+            ; Toolbar GUI reuse across hide/show, 11-button color/tooltip specs, and Number sticky toggle lifecycle.
+            global CLIP_TOOLBAR_GUI, CLIP_TOOLBAR_HWND, CLIP_TOOLBAR_TARGET_HWND, CLIP_TOOLBAR_BTNS, CLIP_TOOLBAR_NUMBER_BTN
+            global ANNOTATION_MODE, ANNOTATION_TARGET_HWND, ANNOTATION_STICKY
+            specs := GetClipToolbarButtonSpecs()
+            if (specs.Length != 11)
+                return false
+            hasRed := false, hasYellow := false, hasGreen := false, hasNumber := false
+            for _, sp in specs {
+                if (sp.tip == "" || sp.col == "")
+                    return false
+                if (sp.act == "Red")
+                    hasRed := true
+                else if (sp.act == "Yellow")
+                    hasYellow := true
+                else if (sp.act == "Green")
+                    hasGreen := true
+                else if (sp.act == "Number")
+                    hasNumber := true
+            }
+            if !(hasRed && hasYellow && hasGreen && hasNumber)
+                return false
+
             tb1 := EnsureClipToolbarGui()
             tbHwnd1 := tb1.Hwnd
+            if (CLIP_TOOLBAR_BTNS.Count != 11 || !IsObject(CLIP_TOOLBAR_NUMBER_BTN))
+                return false
+            CLIP_TOOLBAR_TARGET_HWND := clipHwnd
+            ; Sticky Number toggle ON -> click stamps a pin while keeping sticky mode active.
+            HandleClipToolbarAction("Number")
+            if !(ANNOTATION_STICKY && ANNOTATION_MODE == "Number" && ANNOTATION_TARGET_HWND == clipHwnd)
+                return false
+            seqBeforeStamp := info.AnnotSeq
+            WM_LBUTTONDOWN(0, 0, 0x0201, clipHwnd)
+            if !(ANNOTATION_STICKY && ANNOTATION_MODE == "Number" && ANNOTATION_TARGET_HWND == clipHwnd && info.AnnotSeq == seqBeforeStamp + 1)
+                return false
+            ; Undo/redo actions must preserve sticky Number mode (without touching the live clipboard).
+            HandleClipToolbarAction("undo")
+            if !(ANNOTATION_STICKY && ANNOTATION_MODE == "Number" && info.AnnotSeq == seqBeforeStamp)
+                return false
+            HandleClipToolbarAction("redo")
+            if !(ANNOTATION_STICKY && ANNOTATION_MODE == "Number" && info.AnnotSeq == seqBeforeStamp + 1)
+                return false
+            ; Esc (SCW_CloseWin) clears annotation mode without closing the clip window.
+            SCW_CloseWin(clipHwnd)
+            if (ANNOTATION_STICKY || ANNOTATION_MODE != "" || !ClipWins.Has(clipHwnd))
+                return false
+            ; Re-clicking Number toggles OFF via ClearAnnotationMode.
+            HandleClipToolbarAction("Number")
+            HandleClipToolbarAction("Number")
+            if (ANNOTATION_STICKY || ANNOTATION_MODE != "" || ANNOTATION_TARGET_HWND != 0)
+                return false
+            ; Switching to another tool (e.g. Yellow) turns off sticky mode and activates 1-shot mode.
+            HandleClipToolbarAction("Number")
+            HandleClipToolbarAction("Yellow")
+            if (ANNOTATION_STICKY || ANNOTATION_MODE != "Yellow" || ANNOTATION_TARGET_HWND != clipHwnd)
+                return false
+            ; HideClipToolbar must NOT clear a non-sticky 1-shot annotation mode, but MUST clear sticky mode.
             HideClipToolbar()
+            if (ANNOTATION_MODE != "Yellow")
+                return false
+            CLIP_TOOLBAR_TARGET_HWND := clipHwnd
+            HandleClipToolbarAction("Number")
+            HideClipToolbar()
+            if (ANNOTATION_STICKY || ANNOTATION_MODE != "" || ANNOTATION_TARGET_HWND != 0)
+                return false
+            ; Closing a clip window clears any active annotation mode targeting that window.
+            CLIP_TOOLBAR_TARGET_HWND := clipHwnd
+            HandleClipToolbarAction("Number")
+            CloseClipWin(info.gui)
+            clipHwnd := 0
+            if (ANNOTATION_STICKY || ANNOTATION_MODE != "" || ANNOTATION_TARGET_HWND != 0)
+                return false
+
             tb2 := EnsureClipToolbarGui()
             tbReused := (tb2.Hwnd == tbHwnd1)
             HideClipToolbar()
@@ -1363,6 +1431,8 @@ CheckAnnotationTools() {
             CLIP_TOOLBAR_GUI := 0
             CLIP_TOOLBAR_HWND := 0
             CLIP_TOOLBAR_TARGET_HWND := 0
+            CLIP_TOOLBAR_BTNS := Map()
+            CLIP_TOOLBAR_NUMBER_BTN := 0
             if !tbReused
                 return false
 
