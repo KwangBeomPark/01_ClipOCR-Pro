@@ -17,9 +17,10 @@ SwitchDashboardPanel(tabIndex, tabBtns, panels) {
 }
 
 SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, BorderWidthCombo, initialBorderColor,
-    initialBorderWidth, OutputBorderChk, initialOutputBorder, AutoClipboardChk, initialAutoClipboard, FontSizeEdit,
-    HotkeyCombo, LangCombo, LV_ImageLangs, SaveFolderEdit, saveFolderChosen, OcrEngineCombo, initialOcrEngine,
-    OcrLanguagesEdit, initialOcrLanguages, annotationCfg := "") {
+    initialBorderWidth, OutputBorderColorCombo, OutputBorderWidthCombo, initialOutputBorderColor,
+    initialOutputBorderWidth, AutoClipboardChk, initialAutoClipboard, FontSizeEdit, HotkeyCombo, LangCombo,
+    LV_ImageLangs, SaveFolderEdit, saveFolderChosen, OcrEngineCombo, initialOcrEngine, OcrLanguagesEdit,
+    initialOcrLanguages, annotationCfg := "") {
     global IMAGE_TRANSLATE_LANGS, REG_PATH
     ; Returns the list of settings that could not be saved (empty means everything succeeded).
     problems := []
@@ -76,9 +77,15 @@ SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, Bor
     }
     if borderChanged
         UpdateAllClipWinBorders()
-    if (!!OutputBorderChk.Value != !!initialOutputBorder) {
-        if !SetOutputImageBorder(OutputBorderChk.Value)
-            problems.Push("Output image border / 출력 이미지 테두리")
+    selectedOutputBorderColor := GetClipBorderColorFromLabel(OutputBorderColorCombo.Text)
+    selectedOutputBorderWidth := GetOutputImageBorderWidthFromLabel(OutputBorderWidthCombo.Text)
+    if (selectedOutputBorderColor != initialOutputBorderColor) {
+        if !SetOutputImageBorderColor(selectedOutputBorderColor)
+            problems.Push("Copied/saved border color / 복사·저장 테두리 색상")
+    }
+    if (selectedOutputBorderWidth != initialOutputBorderWidth) {
+        if !SetOutputImageBorderWidth(selectedOutputBorderWidth)
+            problems.Push("Copied/saved border size / 복사·저장 테두리 두께")
     }
     if IsObject(annotationCfg) {
         if !SaveAnnotationSettings(annotationCfg)
@@ -115,7 +122,7 @@ SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, Bor
 }
 
 ShowDashboardDialog(initialTab := 1) {
-    global APP_NAME, APP_VERSION, DashboardHwnd, CLIP_WIDTH, WINDOW_BORDER_WIDTH, WINDOW_BORDER_COLOR, OUTPUT_IMAGE_BORDER, AUTO_CLIPBOARD, SAVE_IMAGE_FORMAT, JPG_QUALITY, TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_HOTKEY, TEXT_TRANSLATE_FONT_SIZE, IMAGE_TRANSLATE_LANGS, OCR_ENGINE, OCR_LANGUAGES
+    global APP_NAME, APP_VERSION, DashboardHwnd, CLIP_WIDTH, WINDOW_BORDER_WIDTH, WINDOW_BORDER_COLOR, OUTPUT_IMAGE_BORDER_COLOR, OUTPUT_IMAGE_BORDER_WIDTH, AUTO_CLIPBOARD, SAVE_IMAGE_FORMAT, JPG_QUALITY, TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_HOTKEY, TEXT_TRANSLATE_FONT_SIZE, IMAGE_TRANSLATE_LANGS, OCR_ENGINE, OCR_LANGUAGES
     global ANNOTATION_SYNC_COLOR, ANNOTATION_COMMON_COLOR, ANNOTATION_BOX_COLOR, ANNOTATION_ARROW_COLOR
     global ANNOTATION_NUMBER_BG_COLOR, ANNOTATION_TEXT_COLOR, ANNOTATION_BORDER_WIDTH
     global ANNOTATION_NUMBER_PIN_RADIUS, ANNOTATION_TEXT_FONT_SIZE, ANNOTATION_TEXT_BOLD
@@ -189,7 +196,7 @@ ShowDashboardDialog(initialTab := 1) {
         JPG_QUALITY), GetImageSavePresetLabels())
     GenPanel.Push(PresetCombo)
 
-    GenPanel.Push(DashGui.Add("Text", "x180 y166 w190 h22 +BackgroundTrans cCCCCCC", "Clip Border (Color / Size)"))
+    GenPanel.Push(DashGui.Add("Text", "x180 y166 w190 h22 +BackgroundTrans cCCCCCC", "Floating Window Border"))
     initialBorderColor := WINDOW_BORDER_COLOR
     BorderColorCombo := DashGui.Add("DropDownList", "x380 y162 w230 Choose" GetClipBorderColorIndex(WINDOW_BORDER_COLOR),
         GetClipBorderColorLabels())
@@ -199,27 +206,37 @@ ShowDashboardDialog(initialTab := 1) {
         GetClipBorderWidthLabels())
     GenPanel.Push(BorderWidthCombo)
 
-    initialOutputBorder := OUTPUT_IMAGE_BORDER
-    OutputBorderChk := DashGui.Add("CheckBox", "x180 y200 w580 h28 Background1E1E24 cCCCCCC" (OUTPUT_IMAGE_BORDER ? " Checked" : ""),
-        " Add solid border to copied && saved images (Clip Border style)")
-    GenPanel.Push(OutputBorderChk)
+    GenPanel.Push(DashGui.Add("Text", "x180 y202 w190 h22 +BackgroundTrans cCCCCCC", "Copied / Saved Border"))
+    initialOutputBorderColor := OUTPUT_IMAGE_BORDER_COLOR
+    OutputBorderColorCombo := DashGui.Add("DropDownList", "x380 y198 w230 Choose" GetClipBorderColorIndex(OUTPUT_IMAGE_BORDER_COLOR),
+        GetClipBorderColorLabels())
+    GenPanel.Push(OutputBorderColorCombo)
+    initialOutputBorderWidth := NormalizeOutputImageBorderWidth(OUTPUT_IMAGE_BORDER_WIDTH)
+    OutputBorderWidthCombo := DashGui.Add("DropDownList", "x620 y198 w140 Choose" GetOutputImageBorderWidthIndex(initialOutputBorderWidth),
+        GetOutputImageBorderWidthLabels())
+    GenPanel.Push(OutputBorderWidthCombo)
+    SyncOutputBorderColorState(*) {
+        OutputBorderColorCombo.Enabled := (GetOutputImageBorderWidthFromLabel(OutputBorderWidthCombo.Text) > 0)
+    }
+    OutputBorderWidthCombo.OnEvent("Change", SyncOutputBorderColorState)
+    SyncOutputBorderColorState()
 
     initialAutoClipboard := AUTO_CLIPBOARD
-    AutoClipboardChk := DashGui.Add("CheckBox", "x180 y232 w580 h28 Background1E1E24 cCCCCCC" (AUTO_CLIPBOARD ? " Checked" : ""),
+    AutoClipboardChk := DashGui.Add("CheckBox", "x180 y236 w580 h28 Background1E1E24 cCCCCCC" (AUTO_CLIPBOARD ? " Checked" : ""),
         " Auto-copy new captures to clipboard")
     GenPanel.Push(AutoClipboardChk)
 
     ; Save location (Ctrl+S destination)
-    GenPanel.Push(DashGui.Add("Text", "x180 y268 w580 h1 Background3F3F46", ""))
-    lblSave := DashGui.Add("Text", "x180 y280 w580 h22 +BackgroundTrans cFFFFFF", "Save to File (Ctrl+S)")
+    GenPanel.Push(DashGui.Add("Text", "x180 y272 w580 h1 Background3F3F46", ""))
+    lblSave := DashGui.Add("Text", "x180 y284 w580 h22 +BackgroundTrans cFFFFFF", "Save to File (Ctrl+S)")
     lblSave.SetFont("s10 Bold")
     GenPanel.Push(lblSave)
-    GenPanel.Push(DashGui.Add("Text", "x180 y312 w110 h22 +BackgroundTrans cCCCCCC", "Save Folder"))
+    GenPanel.Push(DashGui.Add("Text", "x180 y316 w110 h22 +BackgroundTrans cCCCCCC", "Save Folder"))
     initialSaveFolder := GetSaveFolder()
     saveFolderChosen := false
-    SaveFolderEdit := DashGui.Add("Edit", "x295 y308 w305 h28 ReadOnly", initialSaveFolder)
+    SaveFolderEdit := DashGui.Add("Edit", "x295 y312 w305 h28 ReadOnly", initialSaveFolder)
     GenPanel.Push(SaveFolderEdit)
-    BrowseSaveBtn := DashGui.Add("Button", "x610 y307 w150 h28", "📁 Browse…")
+    BrowseSaveBtn := DashGui.Add("Button", "x610 y311 w150 h28", "📁 Browse…")
     GenPanel.Push(BrowseSaveBtn)
 
     BrowseSaveFolder(*) {
@@ -232,17 +249,17 @@ ShowDashboardDialog(initialTab := 1) {
     }
     BrowseSaveBtn.OnEvent("Click", BrowseSaveFolder)
 
-    GenPanel.Push(DashGui.Add("Text", "x180 y348 w580 h1 Background3F3F46", ""))
+    GenPanel.Push(DashGui.Add("Text", "x180 y352 w580 h1 Background3F3F46", ""))
 
-    lbl2 := DashGui.Add("Text", "x180 y360 w580 h22 +BackgroundTrans cFFFFFF", "System Settings")
+    lbl2 := DashGui.Add("Text", "x180 y364 w580 h22 +BackgroundTrans cFFFFFF", "System Settings")
     lbl2.SetFont("s10 Bold")
     GenPanel.Push(lbl2)
-    GenPanel.Push(DashGui.Add("Text", "x180 y390 w580 h62 Background2A2D3C", ""))
+    GenPanel.Push(DashGui.Add("Text", "x180 y394 w580 h62 Background2A2D3C", ""))
     isStartup := IsStartupEnabled()
-    StartupChk := DashGui.Add("CheckBox", "x195 y398 w550 h26 Background2A2D3C cWhite" (isStartup ? " Checked" : ""), "  Run app when Windows starts")
+    StartupChk := DashGui.Add("CheckBox", "x195 y402 w550 h26 Background2A2D3C cWhite" (isStartup ? " Checked" : ""), "  Run app when Windows starts")
     StartupChk.SetFont("s10 Bold", "Segoe UI")
     GenPanel.Push(StartupChk)
-    GenPanel.Push(DashGui.Add("Text", "x198 y426 w540 h20 Background2A2D3C cA0A0A0", "Creates a Startup folder shortcut after Save and Close."))
+    GenPanel.Push(DashGui.Add("Text", "x198 y430 w540 h20 Background2A2D3C cA0A0A0", "Creates a Startup folder shortcut after Save and Close."))
 
     ; 2. Edit Tools Panel (Annotation colors, sizes, and live preview)
     EditPanel := []
@@ -679,9 +696,10 @@ ShowDashboardDialog(initialTab := 1) {
             textBold: AnnotTextBoldChk.Value ? true : false
         }
         problems := SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, BorderWidthCombo,
-            initialBorderColor, initialBorderWidth, OutputBorderChk, initialOutputBorder, AutoClipboardChk,
-            initialAutoClipboard, FontSizeEdit, HotkeyCombo, LangCombo, LV_ImageLangs, SaveFolderEdit,
-            saveFolderChosen, OcrEngineCombo, initialOcrEngine, OcrLanguagesEdit, initialOcrLanguages, editCfgToSave)
+            initialBorderColor, initialBorderWidth, OutputBorderColorCombo, OutputBorderWidthCombo,
+            initialOutputBorderColor, initialOutputBorderWidth, AutoClipboardChk, initialAutoClipboard, FontSizeEdit,
+            HotkeyCombo, LangCombo, LV_ImageLangs, SaveFolderEdit, saveFolderChosen, OcrEngineCombo, initialOcrEngine,
+            OcrLanguagesEdit, initialOcrLanguages, editCfgToSave)
         if (problems.Length == 0) {
             ShowTimedTooltip("✅ All settings saved.", 1500)
             DestroyDash()
@@ -690,7 +708,8 @@ ShowDashboardDialog(initialTab := 1) {
             initialAutoClipboard := AUTO_CLIPBOARD
             initialBorderColor := WINDOW_BORDER_COLOR
             initialBorderWidth := WINDOW_BORDER_WIDTH
-            initialOutputBorder := OUTPUT_IMAGE_BORDER
+            initialOutputBorderColor := OUTPUT_IMAGE_BORDER_COLOR
+            initialOutputBorderWidth := OUTPUT_IMAGE_BORDER_WIDTH
             initialOcrEngine := OCR_ENGINE
             initialOcrLanguages := OCR_LANGUAGES
             saveFolderFailed := false

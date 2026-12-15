@@ -123,6 +123,20 @@ BuildUIStringTable() {
         "de", "❌ Übersetzung fehlgeschlagen: {error}",
         "fr", "❌ Échec de la traduction : {error}",
         "es", "❌ Error de traducción: {error}")
+    t["border_on"] := Map(
+        "ko", "테두리: {color} {w}px",
+        "en", "Border: {color} {w}px",
+        "pl", "Obramowanie: {color} {w}px",
+        "de", "Rahmen: {color} {w}px",
+        "fr", "Bordure : {color} {w}px",
+        "es", "Borde: {color} {w}px")
+    t["border_off"] := Map(
+        "ko", "테두리: 없음",
+        "en", "Border: Off",
+        "pl", "Obramowanie: Brak",
+        "de", "Rahmen: Aus",
+        "fr", "Bordure : Aucune",
+        "es", "Borde: Ninguno")
     return t
 }
 

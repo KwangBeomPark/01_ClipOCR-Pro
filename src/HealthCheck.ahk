@@ -31,7 +31,18 @@ RunHealthCheckSuite(errors) {
         && NormalizeClipBorderWidth(3) == 3 && NormalizeClipBorderWidth(9) == 1
         && NormalizeOutputImageBorder(1) && NormalizeOutputImageBorder("true")
         && !NormalizeOutputImageBorder(0) && !NormalizeOutputImageBorder("0")
-        && !NormalizeOutputImageBorder("invalid"),
+        && !NormalizeOutputImageBorder("invalid")
+        && NormalizeOutputImageBorderWidth(0) == 0 && NormalizeOutputImageBorderWidth(5) == 5
+        && NormalizeOutputImageBorderWidth(9) == 1 && NormalizeOutputImageBorderWidth("bad") == 1
+        && GetOutputImageBorderWidthIndex(0) == 1 && GetOutputImageBorderWidthIndex(1) == 2
+        && GetOutputImageBorderWidthFromLabel("None (0 px)") == 0
+        && GetOutputImageBorderWidthFromLabel("3 px") == 3
+        && ResolveOutputImageBorderWidth(true, "0", true, "1") == 0
+        && ResolveOutputImageBorderWidth(true, "3", true, "0") == 3
+        && ResolveOutputImageBorderWidth(false, "", true, "0") == 0
+        && ResolveOutputImageBorderWidth(false, "", true, "1") == 1
+        && ResolveOutputImageBorderWidth(false, "", false, "") == 1
+        && CheckOutputBorderSummaryLocalization(),
         "clip border color, width, and output border normalization")
     Check(() => NormalizeSaveImageFormat("JPG") == "jpg" && NormalizeSaveImageFormat("gif") == "png",
         "save image format normalization")
@@ -47,6 +58,8 @@ RunHealthCheckSuite(errors) {
         "capture hotkey validation")
     Check(() => GetSettingSection("SaveImageFormat") == "Image"
         && GetSettingSection("OutputImageBorder") == "Image"
+        && GetSettingSection("OutputImageBorderColor") == "Image"
+        && GetSettingSection("OutputImageBorderWidth") == "Image"
         && GetSettingSection("TranslateLang") == "Translation"
         && GetSettingSection("OcrEngine") == "OCR"
         && GetSettingSection("MigratedFromRegistry") == "System"
@@ -206,10 +219,29 @@ RunHealthCheckSuite(errors) {
     Check(() => CheckCaptureAndTranslationReliability(), "capture UX strings, async HTTP polling cancellation, and stale popup generation guards")
 }
 
+CheckOutputBorderSummaryLocalization() {
+    global MANUAL_LANG
+    oldLang := MANUAL_LANG
+    try {
+        MANUAL_LANG := "en"
+        if (GetOutputBorderSummaryText("000000", 1) != "Border: Black 1px"
+            || GetOutputBorderSummaryText("CCCCCC", 2) != "Border: Light Gray 2px"
+            || GetOutputBorderSummaryText("000000", 0) != "Border: Off")
+            return false
+        MANUAL_LANG := "ko"
+        if (GetOutputBorderSummaryText("000000", 1) != "테두리: Black 1px"
+            || GetOutputBorderSummaryText("000000", 0) != "테두리: 없음")
+            return false
+        return true
+    } finally {
+        MANUAL_LANG := oldLang
+    }
+}
+
 CheckSettingsSetterFailure() {
     global CONFIG_DIR, CONFIG_FILE, REG_PATH, SAVE_FOLDER, SAVE_FOLDER_SOURCE, AUTO_CLIPBOARD
     global OCR_ENGINE, OCR_LANGUAGES, CLIP_WIDTH, JPG_QUALITY
-    global WINDOW_BORDER_COLOR, WINDOW_BORDER_WIDTH, OUTPUT_IMAGE_BORDER
+    global WINDOW_BORDER_COLOR, WINDOW_BORDER_WIDTH, OUTPUT_IMAGE_BORDER_COLOR, OUTPUT_IMAGE_BORDER_WIDTH
     global SAVE_IMAGE_FORMAT, TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_FONT_SIZE
     oldDir := CONFIG_DIR
     oldFile := CONFIG_FILE
@@ -228,7 +260,8 @@ CheckSettingsSetterFailure() {
         CLIP_WIDTH := 1200
         WINDOW_BORDER_COLOR := "000000"
         WINDOW_BORDER_WIDTH := 1
-        OUTPUT_IMAGE_BORDER := false
+        OUTPUT_IMAGE_BORDER_COLOR := "000000"
+        OUTPUT_IMAGE_BORDER_WIDTH := 0
         JPG_QUALITY := 90
         SAVE_IMAGE_FORMAT := "png"
         TEXT_TRANSLATE_LANG := "ko"
@@ -248,8 +281,10 @@ CheckSettingsSetterFailure() {
             throw Error("Clip border color changed after failed persistence")
         if SetClipBorderWidth(3) || WINDOW_BORDER_WIDTH != 1
             throw Error("Clip border width changed after failed persistence")
-        if SetOutputImageBorder(true) || OUTPUT_IMAGE_BORDER
-            throw Error("Output image border changed after failed persistence")
+        if SetOutputImageBorderColor("1E88E5") || OUTPUT_IMAGE_BORDER_COLOR != "000000"
+            throw Error("Output image border color changed after failed persistence")
+        if SetOutputImageBorderWidth(2) || OUTPUT_IMAGE_BORDER_WIDTH != 0
+            throw Error("Output image border width changed after failed persistence")
         if SetJpegQuality(70) || JPG_QUALITY != 90
             throw Error("JPEG quality changed after failed persistence")
         if SetSaveImageFormat("jpg") || SAVE_IMAGE_FORMAT != "png"
@@ -1446,19 +1481,58 @@ CheckAnnotationTools() {
             HandleClipToolbarAction("Number")
             if (ANNOTATION_STICKY || ANNOTATION_MODE != "" || ANNOTATION_TARGET_HWND != 0)
                 return false
-            ; Switching to Text highlights the Text button (1-shot slate) and clears sticky mode.
+            ; Switching from Number to Text / Red / Yellow keeps sticky continuous mode with deep navy highlight and clears previous button.
+            global ANNOTATION_MODAL_OWNER_HWND
+            btnRed := FindToolbarBtn("Red")
+            btnYellow := FindToolbarBtn("Yellow")
+            if (!IsObject(btnRed) || !IsObject(btnYellow))
+                return false
             HandleClipToolbarAction("Number")
             HandleClipToolbarAction("Text")
-            if (ANNOTATION_STICKY || ANNOTATION_MODE != "Text" || ANNOTATION_TARGET_HWND != clipHwnd
-                || !CheckToolbarBtnColors(tbHwnd1, btnText.ctrl, "475569", "C084FC")
+            if (!ANNOTATION_STICKY || ANNOTATION_MODE != "Text" || ANNOTATION_TARGET_HWND != clipHwnd
+                || !CheckToolbarBtnColors(tbHwnd1, btnText.ctrl, "1E3A8A", "C084FC")
                 || !CheckToolbarBtnColors(tbHwnd1, btnNum.ctrl, "2D2D35", "38BDF8"))
                 return false
-            ; HideClipToolbar must NOT clear a non-sticky 1-shot annotation mode, but MUST clear sticky mode.
+            ; Modal InputBox guard: WM_ACTIVATE(0) keeps sticky Text mode ONLY when focus moves to a window owned by this clip,
+            ; and clears it when focus moves to an unrelated window (0).
+            ownedDlg := Gui("+ToolWindow +Owner" clipHwnd, "OwnedModalProbe")
+            try {
+                ANNOTATION_MODAL_OWNER_HWND := clipHwnd
+                WM_ACTIVATE(0, ownedDlg.Hwnd, 0x0006, clipHwnd)
+                if (!ANNOTATION_STICKY || ANNOTATION_MODE != "Text")
+                    return false
+                WM_ACTIVATE(0, 0, 0x0006, clipHwnd)
+                if (ANNOTATION_STICKY || ANNOTATION_MODE != "")
+                    return false
+            } finally {
+                ANNOTATION_MODAL_OWNER_HWND := 0
+                try ownedDlg.Destroy()
+            }
+            CLIP_TOOLBAR_TARGET_HWND := clipHwnd
+            HandleClipToolbarAction("Text")
+            ; Re-clicking active Text button toggles OFF; clicking Red/Yellow enables sticky continuous mode for drag tools.
+            HandleClipToolbarAction("Text")
+            if (ANNOTATION_STICKY || ANNOTATION_MODE != "")
+                return false
+            HandleClipToolbarAction("Red")
+            if (!ANNOTATION_STICKY || ANNOTATION_MODE != "Red"
+                || !CheckToolbarBtnColors(tbHwnd1, btnRed.ctrl, "1E3A8A", "FF5252"))
+                return false
+            HandleClipToolbarAction("Yellow")
+            if (!ANNOTATION_STICKY || ANNOTATION_MODE != "Yellow"
+                || !CheckToolbarBtnColors(tbHwnd1, btnYellow.ctrl, "1E3A8A", "FACC15")
+                || !CheckToolbarBtnColors(tbHwnd1, btnRed.ctrl, "2D2D35", "FF5252"))
+                return false
+            ; Context-menu 1-shot mode (sticky=false) gets slate highlight and survives HideClipToolbar; sticky mode clears on HideClipToolbar.
+            StartAnnotationMode("Text", clipHwnd, false)
+            if (ANNOTATION_STICKY || ANNOTATION_MODE != "Text"
+                || !CheckToolbarBtnColors(tbHwnd1, btnText.ctrl, "475569", "C084FC"))
+                return false
             HideClipToolbar()
             if (ANNOTATION_MODE != "Text")
                 return false
             CLIP_TOOLBAR_TARGET_HWND := clipHwnd
-            HandleClipToolbarAction("Number")
+            HandleClipToolbarAction("Yellow")
             HideClipToolbar()
             if (ANNOTATION_STICKY || ANNOTATION_MODE != "" || ANNOTATION_TARGET_HWND != 0)
                 return false
@@ -1504,6 +1578,52 @@ CheckAnnotationTools() {
                 || ResolveClipModifierAnnotationMode(0, 0, 1, 0, 1, 0, true) != "Number"  ; AltGr layout: LCtrl + LAlt
                 || ResolveClipModifierAnnotationMode(0, 0, 0, 1, 0, 1, true) != "Number") ; AltGr layout: RCtrl + RAlt
                 return false
+
+            ; Click dispatch priority: modifier chord overrides sticky without clearing it; invalid 3-key chord is a no-op;
+            ; sticky mode keeps active mode and clears on Esc cancel; 1-shot mode consumes before drag.
+            planModOverSticky := ResolveClipClickAction(true, "Yellow", "Mosaic", 100, 100, true)
+            planInvalidChord := ResolveClipClickAction(true, "", "Mosaic", 100, 100, true)
+            planSticky := ResolveClipClickAction(false, "", "Red", 100, 100, true)
+            planOneShot := ResolveClipClickAction(false, "", "Red", 100, 100, false)
+            planOtherWin := ResolveClipClickAction(false, "", "Red", 100, 200, true)
+            planIdle := ResolveClipClickAction(false, "", "", 0, 100, false)
+            if (planModOverSticky.action != "annotate" || planModOverSticky.mode != "Yellow"
+                || planModOverSticky.consumeMode || planModOverSticky.clearModeOnCancel
+                || planInvalidChord.action != "noop"
+                || planSticky.action != "annotate" || planSticky.mode != "Red"
+                || planSticky.consumeMode || !planSticky.clearModeOnCancel
+                || planOneShot.action != "annotate" || planOneShot.mode != "Red"
+                || !planOneShot.consumeMode || !planOneShot.clearModeOnCancel
+                || planOtherWin.action != "window"
+                || planIdle.action != "window")
+                return false
+
+            ; Drag-active Esc hotkey guard: active annotation drag or screen capture disables clip-window close hotkeys.
+            global CAPTURE_IN_PROGRESS, ANNOTATION_DRAG_ACTIVE, ANNOTATION_DRAG_CANCELLED
+            oldCap := CAPTURE_IN_PROGRESS
+            oldDrag := ANNOTATION_DRAG_ACTIVE
+            oldDragCancel := ANNOTATION_DRAG_CANCELLED
+            try {
+                CAPTURE_IN_PROGRESS := false
+                ANNOTATION_DRAG_ACTIVE := false
+                ANNOTATION_DRAG_CANCELLED := false
+                if !IsClipWindowHotkeyAllowed()
+                    return false
+                ANNOTATION_DRAG_ACTIVE := true
+                if IsClipWindowHotkeyAllowed()
+                    return false
+                CancelActiveAnnotationDrag()
+                if !ANNOTATION_DRAG_CANCELLED
+                    return false
+                ANNOTATION_DRAG_ACTIVE := false
+                CAPTURE_IN_PROGRESS := true
+                if IsClipWindowHotkeyAllowed()
+                    return false
+            } finally {
+                CAPTURE_IN_PROGRESS := oldCap
+                ANNOTATION_DRAG_ACTIVE := oldDrag
+                ANNOTATION_DRAG_CANCELLED := oldDragCancel
+            }
             return true
         } finally {
             if (clipHwnd && ClipWins.Has(clipHwnd))
@@ -1782,7 +1902,7 @@ CheckEditToolStyleSettings() {
 
 CheckClipboardAndOutputQuality() {
     token := 0
-    src := 0, outOrig := 0, outScaled := 0, outBorderOrig := 0, outBorderScaled := 0, outBorderOff := 0, decoded := 0
+    src := 0, outOrig := 0, outScaled := 0, outBorderOrig := 0, outBorderScaled := 0, outBorderOff := 0, outBorderZero := 0, decoded := 0
     gSrc := 0, bWhite := 0, bAccent := 0, pPen := 0
     pStream := 0, hMem := 0
     userClipBak := { ok: false, data: "" }
@@ -1852,6 +1972,10 @@ CheckClipboardAndOutputQuality() {
 
         outBorderOff := CreateOutputBitmap(src, 0, "0", "E53935", 3)
         if (!outBorderOff || Gdip_GetImageWidth(outBorderOff) != 64 || Gdip_GetImageHeight(outBorderOff) != 32)
+            return false
+
+        outBorderZero := CreateOutputBitmap(src, 0, true, "000000", 0)
+        if (!outBorderZero || Gdip_GetImageWidth(outBorderZero) != 64 || Gdip_GetImageHeight(outBorderZero) != 32)
             return false
 
         pngBuf := EncodeBitmapToPngBuffer(src)
@@ -1987,6 +2111,8 @@ CheckClipboardAndOutputQuality() {
         DisposeClipboardBackup(userClipBak)
         if decoded
             try Gdip_DisposeImage(decoded)
+        if outBorderZero
+            try Gdip_DisposeImage(outBorderZero)
         if outBorderOff
             try Gdip_DisposeImage(outBorderOff)
         if outBorderScaled

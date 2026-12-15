@@ -8,7 +8,7 @@
 ; so --health-check and --ocr-file never terminate a running tray instance.
 #SingleInstance Off
 ;@Ahk2Exe-SetMainIcon ..\assets\ClipOCR-Pro.ico
-;@Ahk2Exe-SetVersion 1.7.9.0
+;@Ahk2Exe-SetVersion 1.8.0.0
 ; CLI modes exit before any window or hotkey exists and must never show a dialog: this runs before
 ; the includes and globals so an error anywhere in startup ends the process with a FAIL line.
 global CLI_MODE := (A_Args.Length > 0 && (A_Args[1] == "--health-check" || A_Args[1] == "--ocr-file")) ? A_Args[1] : ""
@@ -27,7 +27,7 @@ if (CLI_MODE != "")
 
 ; ── App metadata ──
 global APP_NAME := "ClipOCR-Pro"
-global APP_VERSION := "1.7.9"
+global APP_VERSION := "1.8.0"
 global APP_ICON_PATH := A_IsCompiled ? A_ScriptFullPath : A_ScriptDir "\..\assets\ClipOCR-Pro.ico"
 global APP_SOURCE_ICON_PATH := A_ScriptDir "\..\assets\ClipOCR-Pro.ico"
 global GITHUB_RELEASES_URL := "https://github.com/KwangBeomPark/01_ClipOCR-Pro/releases"
@@ -85,7 +85,11 @@ global CLIP_TOOLBAR_HOVER_HWND := 0
 global ANNOTATION_MODE := ""
 global ANNOTATION_TARGET_HWND := 0
 global ANNOTATION_STICKY := false
-global OUTPUT_IMAGE_BORDER := false
+global ANNOTATION_MODAL_OWNER_HWND := 0
+global ANNOTATION_DRAG_ACTIVE := false
+global ANNOTATION_DRAG_CANCELLED := false
+global OUTPUT_IMAGE_BORDER_COLOR := "000000"
+global OUTPUT_IMAGE_BORDER_WIDTH := 1
 
 ; Callable before the globals above exist (CLI error handlers run that early).
 GetAppTempDir() {
@@ -367,10 +371,18 @@ if TryReadLocalSetting("SaveImageFormat", &savedFormat)
 else
     SAVE_IMAGE_FORMAT := "png"
 
-if TryReadLocalSetting("OutputImageBorder", &savedOutputBorder)
-    OUTPUT_IMAGE_BORDER := NormalizeOutputImageBorder(savedOutputBorder)
+if TryReadLocalSetting("OutputImageBorderColor", &savedOutputBorderColor)
+    OUTPUT_IMAGE_BORDER_COLOR := NormalizeClipBorderColor(savedOutputBorderColor)
 else
-    OUTPUT_IMAGE_BORDER := false
+    OUTPUT_IMAGE_BORDER_COLOR := "000000"
+
+hasOutputBorderWidth := TryReadLocalSetting("OutputImageBorderWidth", &savedOutputBorderWidth)
+hasLegacyOutputBorder := false
+savedLegacyOutputBorder := ""
+if !hasOutputBorderWidth
+    hasLegacyOutputBorder := TryReadLocalSetting("OutputImageBorder", &savedLegacyOutputBorder)
+OUTPUT_IMAGE_BORDER_WIDTH := ResolveOutputImageBorderWidth(hasOutputBorderWidth, savedOutputBorderWidth,
+    hasLegacyOutputBorder, savedLegacyOutputBorder)
 
 if (TryReadLocalSetting("TranslateLang", &savedLang) && IsTextTranslateLangSupported(savedLang))
     TEXT_TRANSLATE_LANG := savedLang
@@ -609,7 +621,7 @@ $^#0:: EstimateOutlookWebMailSize()
 +#LButton:: InstantOcrCapture(false)
 #HotIf
 
-#HotIf !CAPTURE_IN_PROGRESS && IsMouseOverClipWin()
+#HotIf IsClipWindowHotkeyAllowed() && IsMouseOverClipWin()
 ^WheelUp:: SCW_AdjustZoom(10)
 ^WheelDown:: SCW_AdjustZoom(-10)
 !WheelUp:: SCW_AdjustOpacity(10)
@@ -620,7 +632,11 @@ $^#0:: EstimateOutlookWebMailSize()
 Esc:: CancelActiveCapture()
 #HotIf
 
-#HotIf !CAPTURE_IN_PROGRESS && WinActive("ScreenClippingWindow ahk_class AutoHotkeyGUI")
+#HotIf ANNOTATION_DRAG_ACTIVE
+*Esc:: CancelActiveAnnotationDrag()
+#HotIf
+
+#HotIf IsClipWindowHotkeyAllowed() && WinActive("ScreenClippingWindow ahk_class AutoHotkeyGUI")
 ^c:: SCW_Win2Clipboard()
 ^s:: SCW_Win2File()
 ^z:: SCW_Undo()
@@ -641,9 +657,19 @@ Esc:: SCW_CloseWin()
 ^Esc:: SCW_CloseAll() ; Ctrl+Esc -> close all
 #HotIf
 
+IsClipWindowHotkeyAllowed() {
+    global CAPTURE_IN_PROGRESS, ANNOTATION_DRAG_ACTIVE
+    return !CAPTURE_IN_PROGRESS && !ANNOTATION_DRAG_ACTIVE
+}
+
 CancelActiveCapture(*) {
     global CAPTURE_CANCELLED
     CAPTURE_CANCELLED := true
+}
+
+CancelActiveAnnotationDrag(*) {
+    global ANNOTATION_DRAG_CANCELLED
+    ANNOTATION_DRAG_CANCELLED := true
 }
 
 StartConfiguredCapture(*) {
@@ -1334,7 +1360,7 @@ GetClipToolbarButtonSpecs() {
         { txt: "█", w: 26, act: "Yellow", col: "FACC15", font: "s9", tip: "노란 형광 · Yellow Highlight (Ctrl+Drag)" },
         { txt: "█", w: 26, act: "Green", col: "4ADE80", font: "s9", tip: "초록 형광 · Green Highlight (Alt+Drag)" },
         { txt: "➡", w: 26, act: "Arrow", col: "FB923C", font: "s10", tip: "화살표 · Arrow (Shift+Alt+Drag)" },
-        { txt: "①", w: 26, act: "Number", col: "38BDF8", font: "s10 Bold", tip: "번호 핀 (연속 토글) · Number Pin (Ctrl+Alt+Click)" },
+        { txt: "①", w: 26, act: "Number", col: "38BDF8", font: "s10 Bold", tip: "번호 핀 · Number Pin (Ctrl+Alt+Click)" },
         { txt: "▒", w: 26, act: "Mosaic", col: "CBD5E1", font: "s10", tip: "모자이크 · Mosaic" },
         { txt: "A", w: 26, act: "Text", col: "C084FC", font: "s10 Bold", tip: "텍스트 · Text Markup (Shift+Ctrl+Click)" },
         { txt: "↩", w: 26, act: "undo", col: "FFFFFF", font: "s10", tip: "실행 취소 · Undo (Ctrl+Z)", sepBefore: true },
@@ -1400,7 +1426,7 @@ UpdateClipToolbarState() {
         canUndo := hasTarget && (winInfo.UndoStack.Length > 0)
         canRedo := hasTarget && winInfo.HasProp("RedoStack") && (winInfo.RedoStack.Length > 0)
         activeMode := (hasTarget && ANNOTATION_MODE != "" && ANNOTATION_TARGET_HWND == targetHwnd) ? ANNOTATION_MODE : ""
-        isStickyNum := (ANNOTATION_STICKY && activeMode == "Number")
+        isStickyActive := (ANNOTATION_STICKY && activeMode != "")
 
         for _, info in CLIP_TOOLBAR_BTNS {
             act := info.act
@@ -1408,8 +1434,8 @@ UpdateClipToolbarState() {
                 opt := "Background2D2D35 c" (canUndo ? info.col : "52525B")
             else if (act == "redo")
                 opt := "Background2D2D35 c" (canRedo ? info.col : "52525B")
-            else if (act == "Number" && isStickyNum)
-                opt := "Background1D4ED8 cFFFFFF"
+            else if (isStickyActive && act == activeMode)
+                opt := (act == "Number") ? "Background1D4ED8 cFFFFFF" : ("Background1E3A8A c" info.col)
             else if (activeMode != "" && act == activeMode)
                 opt := "Background475569 c" info.col
             else
@@ -1495,13 +1521,11 @@ HandleClipToolbarAction(actName) {
         SCW_Redo(hwnd)
     } else if (actName == "copy") {
         SCW_Win2Clipboard(hwnd)
-    } else if (actName == "Number") {
-        if (ANNOTATION_STICKY && ANNOTATION_MODE == "Number" && ANNOTATION_TARGET_HWND == hwnd)
+    } else {
+        if (ANNOTATION_STICKY && ANNOTATION_MODE == actName && ANNOTATION_TARGET_HWND == hwnd)
             ClearAnnotationMode()
         else
-            StartAnnotationMode("Number", hwnd, true)
-    } else {
-        StartAnnotationMode(actName, hwnd, false)
+            StartAnnotationMode(actName, hwnd, true)
     }
 }
 
@@ -1590,7 +1614,7 @@ ToggleClipToolbar(forceState := -1) {
 }
 
 WM_ACTIVATE(wParam, lParam, msg, hwnd) {
-    global ClipWins, CLIP_TOOLBAR_HWND, CLIP_TOOLBAR_TARGET_HWND
+    global ClipWins, CLIP_TOOLBAR_HWND, CLIP_TOOLBAR_TARGET_HWND, ANNOTATION_MODAL_OWNER_HWND
     if !ClipWins.Has(hwnd)
         return
     activeState := wParam & 0xFFFF
@@ -1598,7 +1622,10 @@ WM_ACTIVATE(wParam, lParam, msg, hwnd) {
         ShowClipToolbarFor(hwnd)
     } else if (CLIP_TOOLBAR_TARGET_HWND == hwnd) {
         otherHwnd := lParam
-        if (!ClipWins.Has(otherHwnd) && otherHwnd != CLIP_TOOLBAR_HWND)
+        ; Keep toolbar/sticky mode only when focus moves from this clip to its own modal InputBox (GW_OWNER = 4).
+        isOwnedModal := (ANNOTATION_MODAL_OWNER_HWND == hwnd && otherHwnd != 0
+            && DllCall("User32\GetWindow", "Ptr", otherHwnd, "UInt", 4, "Ptr") == hwnd)
+        if (!isOwnedModal && !ClipWins.Has(otherHwnd) && otherHwnd != CLIP_TOOLBAR_HWND)
             HideClipToolbar()
     }
 }
@@ -1736,10 +1763,26 @@ WM_LBUTTONDOWN(wParam, lParam, msg, hwnd) {
 
     winInfo := ClipWins[hwnd]
 
-    if (ANNOTATION_MODE != "" && hwnd == ANNOTATION_TARGET_HWND) {
-        mode := ANNOTATION_MODE
-        keepSticky := (ANNOTATION_STICKY && mode == "Number")
-        if !keepSticky {
+    ; --- Explicit modifier shortcuts (Shift: box, Ctrl: yellow, Alt: green, Shift+Ctrl: text, Shift+Alt: arrow, Ctrl+Alt: number pin) ---
+    ; Checked before sticky mode so an explicit chord runs once without losing the active toolbar tool.
+    lShift := GetKeyState("LShift", "P")
+    rShift := GetKeyState("RShift", "P")
+    lCtrl := GetKeyState("LCtrl", "P")
+    rCtrl := GetKeyState("RCtrl", "P")
+    lAlt := GetKeyState("LAlt", "P")
+    rAlt := GetKeyState("RAlt", "P")
+    hasAnyModifier := !!(lShift || rShift || lCtrl || rCtrl || lAlt || rAlt)
+    modMode := ""
+    if hasAnyModifier {
+        layoutHasAltGr := (rAlt && lCtrl && !lAlt && !rCtrl) ? GetActiveKeyboardLayoutHasAltGr() : false
+        modMode := ResolveClipModifierAnnotationMode(lShift, rShift, lCtrl, rCtrl, lAlt, rAlt, layoutHasAltGr)
+    }
+
+    clickPlan := ResolveClipClickAction(hasAnyModifier, modMode, ANNOTATION_MODE, ANNOTATION_TARGET_HWND, hwnd, ANNOTATION_STICKY)
+    if (clickPlan.action == "noop")
+        return
+    if (clickPlan.action == "annotate") {
+        if clickPlan.consumeMode {
             ANNOTATION_MODE := ""
             ANNOTATION_TARGET_HWND := 0
             ANNOTATION_STICKY := false
@@ -1747,22 +1790,7 @@ WM_LBUTTONDOWN(wParam, lParam, msg, hwnd) {
             UpdateClipToolbarState()
         }
         ToolTip()
-        SCW_ApplyAnnotation(hwnd, mode)
-        return
-    }
-
-    ; --- Drawing modes (Shift: box outline, Ctrl: yellow, Alt: green, Shift+Ctrl: text, Shift+Alt: arrow, Ctrl+Alt: number pin) ---
-    lShift := GetKeyState("LShift", "P")
-    rShift := GetKeyState("RShift", "P")
-    lCtrl := GetKeyState("LCtrl", "P")
-    rCtrl := GetKeyState("RCtrl", "P")
-    lAlt := GetKeyState("LAlt", "P")
-    rAlt := GetKeyState("RAlt", "P")
-    if (lShift || rShift || lCtrl || rCtrl || lAlt || rAlt) {
-        layoutHasAltGr := (rAlt && lCtrl && !lAlt && !rCtrl) ? GetActiveKeyboardLayoutHasAltGr() : false
-        modMode := ResolveClipModifierAnnotationMode(lShift, rShift, lCtrl, rCtrl, lAlt, rAlt, layoutHasAltGr)
-        if (modMode != "")
-            SCW_ApplyAnnotation(hwnd, modMode)
+        SCW_ApplyAnnotation(hwnd, clickPlan.mode, clickPlan.clearModeOnCancel)
         return
     }
     isDoubleClick := (msg == 0x0203) || (hwnd == LastClickHwnd && A_TickCount - LastClickTime < DllCall(
@@ -1812,13 +1840,13 @@ SCW_Win2File(targetHwnd := 0) {
 }
 
 CopyBitmapToClipboard(pBitmap, settingsSaved := true) {
-    global CLIP_WIDTH, SAVE_IMAGE_FORMAT, JPG_QUALITY, OUTPUT_IMAGE_BORDER, WINDOW_BORDER_COLOR, WINDOW_BORDER_WIDTH
+    global CLIP_WIDTH, SAVE_IMAGE_FORMAT, JPG_QUALITY, OUTPUT_IMAGE_BORDER_COLOR, OUTPUT_IMAGE_BORDER_WIDTH
     pOutput := 0
     try {
         if !pBitmap
             throw Error("Invalid bitmap")
 
-        pOutput := CreateOutputBitmap(pBitmap, CLIP_WIDTH, OUTPUT_IMAGE_BORDER, WINDOW_BORDER_COLOR, WINDOW_BORDER_WIDTH)
+        pOutput := CreateOutputBitmap(pBitmap, CLIP_WIDTH, OUTPUT_IMAGE_BORDER_WIDTH > 0, OUTPUT_IMAGE_BORDER_COLOR, OUTPUT_IMAGE_BORDER_WIDTH)
         if !pOutput
             throw Error("Could not prepare image")
 
@@ -1829,9 +1857,10 @@ CopyBitmapToClipboard(pBitmap, settingsSaved := true) {
         sizeText := estimatedBytes >= 0 ? Format("{:.2f} MB", estimatedBytes / 1048576) : UIText("size_unknown")
         formatText := StrUpper(SAVE_IMAGE_FORMAT)
         qualityText := SAVE_IMAGE_FORMAT == "jpg" ? JPG_QUALITY "%" : UIText("lossless")
+        borderSummary := GetOutputBorderSummaryText(OUTPUT_IMAGE_BORDER_COLOR, OUTPUT_IMAGE_BORDER_WIDTH)
         saveWarning := settingsSaved ? "" : UIText("copy_savewarn")
         ToolTip(UIText("copy_ok", Map("w", finalW, "h", finalH, "format", formatText, "size", sizeText,
-            "quality", qualityText)) saveWarning)
+            "quality", qualityText)) " | " borderSummary saveWarning)
         SetTimer(() => ToolTip(), -3000)
     } catch as e {
         ToolTip(UIText("copy_failed", Map("error", ShortErrorMessage(e.Message))))
@@ -1843,12 +1872,12 @@ CopyBitmapToClipboard(pBitmap, settingsSaved := true) {
 }
 
 SaveBitmapToDesktop(pBitmap) {
-    global CLIP_WIDTH, SAVE_IMAGE_FORMAT, JPG_QUALITY, OUTPUT_IMAGE_BORDER, WINDOW_BORDER_COLOR, WINDOW_BORDER_WIDTH
+    global CLIP_WIDTH, SAVE_IMAGE_FORMAT, JPG_QUALITY, OUTPUT_IMAGE_BORDER_COLOR, OUTPUT_IMAGE_BORDER_WIDTH
     pOutput := 0
     try {
         if !pBitmap
             throw Error("Invalid bitmap")
-        pOutput := CreateOutputBitmap(pBitmap, CLIP_WIDTH, OUTPUT_IMAGE_BORDER, WINDOW_BORDER_COLOR, WINDOW_BORDER_WIDTH)
+        pOutput := CreateOutputBitmap(pBitmap, CLIP_WIDTH, OUTPUT_IMAGE_BORDER_WIDTH > 0, OUTPUT_IMAGE_BORDER_COLOR, OUTPUT_IMAGE_BORDER_WIDTH)
         if !pOutput
             throw Error("Could not prepare image")
         TodayDate := FormatTime(, "yyyy-MM-dd_HHmmss")
@@ -1858,8 +1887,9 @@ SaveBitmapToDesktop(pBitmap) {
         finalW := Gdip_GetImageWidth(pOutput)
         finalH := Gdip_GetImageHeight(pOutput)
         fileBytes := FileGetSize(FileOut)
+        borderSummary := GetOutputBorderSummaryText(OUTPUT_IMAGE_BORDER_COLOR, OUTPUT_IMAGE_BORDER_WIDTH)
         ToolTip(UIText("save_ok", Map("format", StrUpper(SAVE_IMAGE_FORMAT), "w", finalW, "h", finalH,
-            "size", Format("{:.2f} MB", fileBytes / 1048576), "path", FileOut)))
+            "size", Format("{:.2f} MB", fileBytes / 1048576), "path", FileOut)) "`r`n" borderSummary)
         SetTimer(() => ToolTip(), -3000)
     } catch as e {
         ToolTip(UIText("save_failed", Map("error", ShortErrorMessage(e.Message))))
@@ -3004,10 +3034,10 @@ CreateOutputBitmap(pBitmap, targetWidth, addBorder := false, borderColorHex := "
         }
     }
 
-    if !NormalizeOutputImageBorder(addBorder)
+    bw := NormalizeOutputImageBorderWidth(borderWidth)
+    if (!NormalizeOutputImageBorder(addBorder) || bw <= 0)
         return pContent
 
-    bw := NormalizeClipBorderWidth(borderWidth)
     borderArgb := HexColorToArgb(NormalizeClipBorderColor(borderColorHex), "FF")
     pFramed := Gdip_CreateBitmap(outputW + bw * 2, outputH + bw * 2)
     if !pFramed {
@@ -3233,12 +3263,82 @@ NormalizeOutputImageBorder(value) {
     return NormalizeSuiteBoolean(value, false)
 }
 
-SetOutputImageBorder(enabled) {
-    global OUTPUT_IMAGE_BORDER, REG_PATH
-    value := NormalizeOutputImageBorder(enabled)
-    if !SafeRegWriteString(value ? 1 : 0, REG_PATH, "OutputImageBorder")
+GetOutputImageBorderWidthOptions() {
+    return [
+        { label: "None (0 px)", width: 0 },
+        { label: "1 px", width: 1 },
+        { label: "2 px", width: 2 },
+        { label: "3 px", width: 3 },
+        { label: "4 px", width: 4 },
+        { label: "5 px", width: 5 }
+    ]
+}
+
+GetOutputImageBorderWidthLabels() {
+    labels := []
+    for _, opt in GetOutputImageBorderWidthOptions()
+        labels.Push(opt.label)
+    return labels
+}
+
+NormalizeOutputImageBorderWidth(value) {
+    try width := Integer(value)
+    catch
+        return 1
+    return (width >= 0 && width <= 5) ? width : 1
+}
+
+GetOutputImageBorderWidthIndex(width) {
+    return NormalizeOutputImageBorderWidth(width) + 1
+}
+
+GetOutputImageBorderWidthFromLabel(label) {
+    if RegExMatch(label, "(\d+)\s*px", &m)
+        return NormalizeOutputImageBorderWidth(m[1])
+    if InStr(label, "None")
+        return 0
+    return 1
+}
+
+GetClipBorderColorName(colorHex) {
+    normalized := NormalizeClipBorderColor(colorHex)
+    for _, opt in GetClipBorderColorOptions() {
+        if (opt.color == normalized)
+            return Trim(RegExReplace(opt.label, "\s*\(#[^)]+\)$"))
+    }
+    return "Black"
+}
+
+ResolveOutputImageBorderWidth(hasWidth, widthVal, hasLegacy, legacyVal) {
+    if hasWidth
+        return NormalizeOutputImageBorderWidth(widthVal)
+    if hasLegacy
+        return NormalizeOutputImageBorder(legacyVal) ? 1 : 0
+    return 1
+}
+
+GetOutputBorderSummaryText(colorHex, width) {
+    bw := NormalizeOutputImageBorderWidth(width)
+    if (bw <= 0)
+        return UIText("border_off")
+    return UIText("border_on", Map("color", GetClipBorderColorName(colorHex), "w", bw))
+}
+
+SetOutputImageBorderColor(color) {
+    global OUTPUT_IMAGE_BORDER_COLOR, REG_PATH
+    value := NormalizeClipBorderColor(color)
+    if !SafeRegWriteString(value, REG_PATH, "OutputImageBorderColor")
         return false
-    OUTPUT_IMAGE_BORDER := value
+    OUTPUT_IMAGE_BORDER_COLOR := value
+    return true
+}
+
+SetOutputImageBorderWidth(width) {
+    global OUTPUT_IMAGE_BORDER_WIDTH, REG_PATH
+    value := NormalizeOutputImageBorderWidth(width)
+    if !SafeRegWriteString(value, REG_PATH, "OutputImageBorderWidth")
+        return false
+    OUTPUT_IMAGE_BORDER_WIDTH := value
     return true
 }
 

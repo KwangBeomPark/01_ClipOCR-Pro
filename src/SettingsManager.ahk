@@ -11,7 +11,7 @@ global CONFIG_FILE := CONFIG_DIR "\config.ini"
 
 GetSettingSection(key) {
     switch key {
-        case "SaveImageFormat", "JpegQuality", "OutputImageBorder":
+        case "SaveImageFormat", "JpegQuality", "OutputImageBorder", "OutputImageBorderColor", "OutputImageBorderWidth":
             return "Image"
         case "TranslateLang", "TranslateHotkey", "TextTranslateFontSize", "ImageTranslateLangs", "TranslateConsent":
             return "Translation"

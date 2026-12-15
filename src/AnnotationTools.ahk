@@ -2,6 +2,7 @@
 ; Function-only module (no auto-execute code) included by src/ClipOCR-Pro.ahk.
 
 DrawRectPreview(bgColor, hasBorder := true) {
+    global ANNOTATION_DRAG_ACTIVE, ANNOTATION_DRAG_CANCELLED
     EnsurePerMonitorDpiAwareness()
     CoordMode("Mouse", "Screen")
     MouseGetPos(&screenStartX, &screenStartY)
@@ -10,31 +11,49 @@ DrawRectPreview(bgColor, hasBorder := true) {
     WinSetTransparent(100, PreviewGui.Hwnd)
     PreviewGui.BackColor := bgColor
 
-    x := 0, y := 0, w := 0, h := 0
-    loop {
-        if !GetKeyState("LButton", "P")
-            break
-        Sleep(10)
-        MouseGetPos(&sMXend, &sMYend)
+    x := 0, y := 0, w := 0, h := 0, cancelled := false
+    ANNOTATION_DRAG_CANCELLED := false
+    ANNOTATION_DRAG_ACTIVE := true
+    try {
+        loop {
+            if (ANNOTATION_DRAG_CANCELLED || GetKeyState("Esc", "P")) {
+                cancelled := true
+                break
+            }
+            if !GetKeyState("LButton", "P")
+                break
+            Sleep(10)
+            MouseGetPos(&sMXend, &sMYend)
 
+            w := Abs(screenStartX - sMXend)
+            h := Abs(screenStartY - sMYend)
+            x := (screenStartX < sMXend) ? screenStartX : sMXend
+            y := (screenStartY < sMYend) ? screenStartY : sMYend
+            if (w > 0 && h > 0)
+                PreviewGui.Show("x" x " y" y " w" w " h" h " NA")
+        }
+        if cancelled
+            return { x: 0, y: 0, w: 0, h: 0, cancelled: true }
+        MouseGetPos(&sMXend, &sMYend)
         w := Abs(screenStartX - sMXend)
         h := Abs(screenStartY - sMYend)
         x := (screenStartX < sMXend) ? screenStartX : sMXend
         y := (screenStartY < sMYend) ? screenStartY : sMYend
-        if (w > 0 && h > 0)
-            PreviewGui.Show("x" x " y" y " w" w " h" h " NA")
+        return { x: x, y: y, w: w, h: h, cancelled: false }
+    } finally {
+        try PreviewGui.Destroy()
+        if cancelled {
+            while GetKeyState("Esc", "P")
+                Sleep(15)
+        }
+        ANNOTATION_DRAG_ACTIVE := false
+        ANNOTATION_DRAG_CANCELLED := false
     }
-    PreviewGui.Destroy()
-    MouseGetPos(&sMXend, &sMYend)
-    w := Abs(screenStartX - sMXend)
-    h := Abs(screenStartY - sMYend)
-    x := (screenStartX < sMXend) ? screenStartX : sMXend
-    y := (screenStartY < sMYend) ? screenStartY : sMYend
-    return { x: x, y: y, w: w, h: h }
 }
 
 ; Rubber-band preview that also preserves drag direction (start -> end) for arrows.
 DrawVectorPreview(bgColor := "Red") {
+    global ANNOTATION_DRAG_ACTIVE, ANNOTATION_DRAG_CANCELLED
     EnsurePerMonitorDpiAwareness()
     CoordMode("Mouse", "Screen")
     MouseGetPos(&sx, &sy)
@@ -42,20 +61,37 @@ DrawVectorPreview(bgColor := "Red") {
     WinSetTransparent(120, PreviewGui.Hwnd)
     PreviewGui.BackColor := bgColor
 
-    ex := sx, ey := sy
-    loop {
-        if !GetKeyState("LButton", "P")
-            break
-        Sleep(10)
+    ex := sx, ey := sy, cancelled := false
+    ANNOTATION_DRAG_CANCELLED := false
+    ANNOTATION_DRAG_ACTIVE := true
+    try {
+        loop {
+            if (ANNOTATION_DRAG_CANCELLED || GetKeyState("Esc", "P")) {
+                cancelled := true
+                break
+            }
+            if !GetKeyState("LButton", "P")
+                break
+            Sleep(10)
+            MouseGetPos(&ex, &ey)
+            x := Min(sx, ex), y := Min(sy, ey)
+            w := Abs(sx - ex), h := Abs(sy - ey)
+            if (w > 0 && h > 0)
+                PreviewGui.Show("x" x " y" y " w" w " h" h " NA")
+        }
+        if cancelled
+            return { x1: 0, y1: 0, x2: 0, y2: 0, cancelled: true }
         MouseGetPos(&ex, &ey)
-        x := Min(sx, ex), y := Min(sy, ey)
-        w := Abs(sx - ex), h := Abs(sy - ey)
-        if (w > 0 && h > 0)
-            PreviewGui.Show("x" x " y" y " w" w " h" h " NA")
+        return { x1: sx, y1: sy, x2: ex, y2: ey, cancelled: false }
+    } finally {
+        try PreviewGui.Destroy()
+        if cancelled {
+            while GetKeyState("Esc", "P")
+                Sleep(15)
+        }
+        ANNOTATION_DRAG_ACTIVE := false
+        ANNOTATION_DRAG_CANCELLED := false
     }
-    PreviewGui.Destroy()
-    MouseGetPos(&ex, &ey)
-    return { x1: sx, y1: sy, x2: ex, y2: ey }
 }
 
 KeyboardLayoutHasAltGr(hkl := 0) {
@@ -123,6 +159,17 @@ ResolveClipModifierAnnotationMode(lShift, rShift, lCtrl, rCtrl, lAlt, rAlt, layo
     if altDown
         return "Green"
     return ""
+}
+
+ResolveClipClickAction(hasAnyModifier, modMode, annotMode, annotTargetHwnd, clipHwnd, isSticky) {
+    if hasAnyModifier {
+        if (modMode != "")
+            return { action: "annotate", mode: modMode, consumeMode: false, clearModeOnCancel: false }
+        return { action: "noop", mode: "", consumeMode: false, clearModeOnCancel: false }
+    }
+    if (annotMode != "" && clipHwnd == annotTargetHwnd)
+        return { action: "annotate", mode: annotMode, consumeMode: !isSticky, clearModeOnCancel: true }
+    return { action: "window", mode: "", consumeMode: false, clearModeOnCancel: false }
 }
 
 GetControlScreenRect(ctrlHwnd, &left := 0, &top := 0, &width := 0, &height := 0) {
@@ -280,7 +327,8 @@ ApplyMosaicRegion(pGraphics, pBitmap, rx, ry, rw, rh) {
     }
 }
 
-SCW_ApplyAnnotation(hwnd, mode) {
+SCW_ApplyAnnotation(hwnd, mode, clearModeOnCancel := true) {
+    global ANNOTATION_MODAL_OWNER_HWND, CLI_MODE
     EnsurePerMonitorDpiAwareness()
     if !ClipWins.Has(hwnd)
         return
@@ -301,8 +349,15 @@ SCW_ApplyAnnotation(hwnd, mode) {
         ; Calculate position near the mouse
         pos := GetPopupPositionNearMouse(320, 130)
 
-        ; Prompt for text annotation
-        ib := InputBox("Enter the text to display on the image:`n(The text will be placed at the clicked location)", "Add Text Annotation", "X" pos.x " Y" pos.y " w320 h130")
+        ; Prompt for text annotation (guard WM_ACTIVATE only when focus moves from this clip to its owned InputBox)
+        ANNOTATION_MODAL_OWNER_HWND := hwnd
+        try {
+            ib := InputBox("Enter the text to display on the image:`n(The text will be placed at the clicked location)", "Add Text Annotation", "X" pos.x " Y" pos.y " w320 h130")
+        } finally {
+            ANNOTATION_MODAL_OWNER_HWND := 0
+        }
+        if (CLI_MODE == "" && !WinActive("ahk_id " hwnd))
+            HideClipToolbar()
         if (ib.Result != "OK" || ib.Value == "")
             return
         textVal := ib.Value
@@ -326,9 +381,21 @@ SCW_ApplyAnnotation(hwnd, mode) {
         return
 
     isRectMode := (mode == "Red" || mode == "Yellow" || mode == "Green" || mode == "Mosaic")
-    if (isRectMode && (rect.w <= 0 || rect.h <= 0))
-        return
+    if isRectMode {
+        if (rect.HasProp("cancelled") && rect.cancelled) {
+            if clearModeOnCancel
+                ClearAnnotationMode()
+            return
+        }
+        if (rect.w <= 0 || rect.h <= 0)
+            return
+    }
     if (mode == "Arrow") {
+        if (vec.HasProp("cancelled") && vec.cancelled) {
+            if clearModeOnCancel
+                ClearAnnotationMode()
+            return
+        }
         vdx := vec.x2 - vec.x1, vdy := vec.y2 - vec.y1
         if (Sqrt(vdx * vdx + vdy * vdy) < 6)
             return
@@ -476,13 +543,16 @@ StartAnnotationMode(mode, targetHwnd := 0, sticky := false) {
     SetTimer(ClearAnnotationMode, 0)
     ANNOTATION_MODE := mode
     ANNOTATION_TARGET_HWND := hwnd
-    ANNOTATION_STICKY := !!(sticky && mode == "Number")
+    ANNOTATION_STICKY := !!sticky
     if (CLI_MODE == "" && !WinActive("ahk_id " ANNOTATION_TARGET_HWND))
         WinActivate("ahk_id " ANNOTATION_TARGET_HWND)
     UpdateClipToolbarState()
     if (ANNOTATION_STICKY) {
         if (CLI_MODE == "") {
-            ToolTip("① 번호 연속 찍기 ON — 클릭마다 번호 추가 (Esc 또는 ① 재클릭으로 종료)`r`n① Number pin continuous ON — Click to stamp (Esc or click ① to exit)")
+            if (mode == "Text" || mode == "Number")
+                ToolTip("✍️ 연속 찍기 ON — 클릭마다 추가 (Esc 또는 버튼 재클릭으로 종료)`r`n✍️ Continuous mode ON — Click to add (Esc or click button to exit)")
+            else
+                ToolTip("📝 연속 그리기 ON — 드래그할 때마다 추가 (Esc 또는 버튼 재클릭으로 종료)`r`n📝 Continuous draw ON — Drag to draw (Esc or click button to exit)")
             SetTimer(HideAnnotationHintTip, -2600)
         }
     } else {
