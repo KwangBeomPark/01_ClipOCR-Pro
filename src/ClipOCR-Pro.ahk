@@ -8,7 +8,7 @@
 ; so --health-check and --ocr-file never terminate a running tray instance.
 #SingleInstance Off
 ;@Ahk2Exe-SetMainIcon ..\assets\ClipOCR-Pro.ico
-;@Ahk2Exe-SetVersion 1.8.0.0
+;@Ahk2Exe-SetVersion 1.8.1.0
 ; CLI modes exit before any window or hotkey exists and must never show a dialog: this runs before
 ; the includes and globals so an error anywhere in startup ends the process with a FAIL line.
 global CLI_MODE := (A_Args.Length > 0 && (A_Args[1] == "--health-check" || A_Args[1] == "--ocr-file")) ? A_Args[1] : ""
@@ -27,7 +27,7 @@ if (CLI_MODE != "")
 
 ; ── App metadata ──
 global APP_NAME := "ClipOCR-Pro"
-global APP_VERSION := "1.8.0"
+global APP_VERSION := "1.8.1"
 global APP_ICON_PATH := A_IsCompiled ? A_ScriptFullPath : A_ScriptDir "\..\assets\ClipOCR-Pro.ico"
 global APP_SOURCE_ICON_PATH := A_ScriptDir "\..\assets\ClipOCR-Pro.ico"
 global GITHUB_RELEASES_URL := "https://github.com/KwangBeomPark/01_ClipOCR-Pro/releases"
@@ -80,6 +80,8 @@ global CLIP_TOOLBAR_GUI := 0
 global CLIP_TOOLBAR_HWND := 0
 global CLIP_TOOLBAR_TARGET_HWND := 0
 global CLIP_TOOLBAR_ENABLED := true
+global CLIP_TOOLBAR_PREF_DIRTY := false
+global DASHBOARD_TOOLBAR_SYNC_FN := 0
 global CLIP_TOOLBAR_BTNS := Map()
 global CLIP_TOOLBAR_HOVER_HWND := 0
 global ANNOTATION_MODE := ""
@@ -431,6 +433,11 @@ suiteAutoClipboard := ""
 if !localAutoFound
     suiteAutoFound := Suite_TryGetAppSetting("ClipOCR", "AutoClipboard", &suiteAutoClipboard)
 AUTO_CLIPBOARD := ResolveBooleanSetting(localAutoFound, localAutoClipboard, suiteAutoFound, suiteAutoClipboard, true)
+
+if TryReadLocalSetting("ClipToolbarEnabled", &savedToolbarEnabled)
+    CLIP_TOOLBAR_ENABLED := NormalizeClipToolbarEnabled(savedToolbarEnabled)
+else
+    CLIP_TOOLBAR_ENABLED := true
 
 localCaptureFound := TryReadLocalSetting("CaptureHotkey", &localCaptureHotkey)
 suiteCaptureFound := false
@@ -912,6 +919,29 @@ SetAutoClipboard(enabled) {
     if !SafeRegWriteString(value ? 1 : 0, REG_PATH, "AutoClipboard")
         return false
     AUTO_CLIPBOARD := value
+    return true
+}
+
+NormalizeClipToolbarEnabled(value) {
+    return NormalizeSuiteBoolean(value, true)
+}
+
+SetClipToolbarEnabled(enabled, applyUi := true) {
+    global CLIP_TOOLBAR_ENABLED, CLIP_TOOLBAR_PREF_DIRTY, REG_PATH, ClipWins
+    value := !!enabled
+    if !SafeRegWriteString(value ? 1 : 0, REG_PATH, "ClipToolbarEnabled")
+        return false
+    CLIP_TOOLBAR_ENABLED := value
+    CLIP_TOOLBAR_PREF_DIRTY := false
+    if applyUi {
+        if value {
+            hwnd := WinExist("A")
+            if (hwnd && IsSet(ClipWins) && ClipWins.Has(hwnd))
+                ShowClipToolbarFor(hwnd)
+        } else {
+            HideClipToolbar()
+        }
+    }
     return true
 }
 
@@ -1594,23 +1624,32 @@ HideClipToolbar() {
 }
 
 ToggleClipToolbar(forceState := -1) {
-    global CLIP_TOOLBAR_ENABLED, CLI_MODE, ClipWins
-    if (forceState == -1)
-        CLIP_TOOLBAR_ENABLED := !CLIP_TOOLBAR_ENABLED
-    else
-        CLIP_TOOLBAR_ENABLED := forceState ? true : false
+    global CLIP_TOOLBAR_ENABLED, CLIP_TOOLBAR_PREF_DIRTY, DASHBOARD_TOOLBAR_SYNC_FN, CLI_MODE, ClipWins
+    nextState := (forceState == -1) ? !CLIP_TOOLBAR_ENABLED : (forceState ? true : false)
+    saved := SetClipToolbarEnabled(nextState, false)
+    if !saved {
+        CLIP_TOOLBAR_ENABLED := nextState
+        CLIP_TOOLBAR_PREF_DIRTY := true
+    }
+    if IsObject(DASHBOARD_TOOLBAR_SYNC_FN)
+        try DASHBOARD_TOOLBAR_SYNC_FN()
 
     if CLIP_TOOLBAR_ENABLED {
         hwnd := WinExist("A")
-        if (hwnd && ClipWins.Has(hwnd))
+        if (hwnd && IsSet(ClipWins) && ClipWins.Has(hwnd))
             ShowClipToolbarFor(hwnd)
-        if (CLI_MODE == "")
-            ShowTimedTooltip("🧰 Mini toolbar ON (T)", 1400)
+        if (CLI_MODE == "") {
+            msg := "🧰 Mini toolbar ON (T)" . (saved ? "" : "`r`n⚠️ Could not save toolbar preference.")
+            ShowTimedTooltip(msg, saved ? 1400 : 2800)
+        }
     } else {
         HideClipToolbar()
-        if (CLI_MODE == "")
-            ShowTimedTooltip("🧰 Mini toolbar OFF (press T on clip to show)", 1800)
+        if (CLI_MODE == "") {
+            msg := "🧰 Mini toolbar OFF (press T on clip to show)" . (saved ? "" : "`r`n⚠️ Could not save toolbar preference.")
+            ShowTimedTooltip(msg, saved ? 1800 : 2800)
+        }
     }
+    return saved
 }
 
 WM_ACTIVATE(wParam, lParam, msg, hwnd) {

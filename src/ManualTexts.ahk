@@ -315,6 +315,7 @@ GetManualText(lang) {
             1. 📸 화면 캡처  (Win + 마우스 드래그)
                - Win 키를 누른 채 마우스 왼쪽 버튼으로 영역을 드래그합니다.
                - 선택한 영역이 항상-위 플로팅 창으로 표시되며, 자동 복사 설정에 따라 클립보드에 복사됩니다.
+               - Win + Shift + 드래그: 캡처 창 없이 즉시 로컬 OCR 텍스트 추출
 
             2. 🌐 선택 텍스트 번역  (Win + CapsLock)
                - 번역할 텍스트를 선택한 후 Win + CapsLock을 누릅니다.
@@ -332,6 +333,9 @@ GetManualText(lang) {
 
             • 더블클릭: 축소/복원 (미니 사이즈 ↔ 원래 크기)
             • 드래그: 창 이동
+            • Ctrl + 마우스 휠 / Alt + 마우스 휠: 확대·축소 (50~200%, 최소 10px) / 투명도 조절 (30~100%)
+            • T 키: 하단 미니 툴바 켜기/끄기 (툴바 × 버튼으로 숨기기 · 설정 → General에서도 변경·저장)
+              - 하단 툴바의 그리기 도구 7종은 클릭 시 연속 모드 ON (다시 클릭 또는 Esc로 해제)
             • 우클릭: 컨텍스트 메뉴
               🔤 Extract Text (Local OCR): 이미지를 외부로 보내지 않고 텍스트 추출
 
@@ -342,13 +346,13 @@ GetManualText(lang) {
               🔢 Ctrl + Alt + 클릭: 클릭 위치에 번호 핀 표시 (1, 2, 3… 자동 증가, 우클릭 메뉴 → Number Pin)
               🌫️ 우클릭 메뉴 → Mosaic: 드래그 영역을 모자이크 처리 (민감정보 가리기)
               ✍️ Shift + Ctrl + 클릭: 텍스트 주석 추가 (색·크기·굵기는 설정 → Edit Tools)
-              ↩️ Ctrl + Z: 그리기 실행 취소
+              ↩️ Ctrl + Z / ↪️ Ctrl + Y: 그리기 실행 취소 / 다시 실행
 
               📋 Ctrl + C: 클립보드에 이미지 복사
               📐 Ctrl + 0: Original Size로 설정 후 원본 크기 복사
               📐 Ctrl + 1~7: 가로 400~1600px로 설정 후 즉시 복사
               💾 Ctrl + S: 현재 출력 설정으로 저장 폴더에 JPG/PNG 저장 (기본: 바탕화면)
-              Esc: 현재 캡처 창 닫기
+              Esc: 드래그 취소 또는 활성 도구 해제 → 대기 상태에서 현재 캡처 창 닫기
               Ctrl + Esc: 모든 캡처 창 닫기
 
 
@@ -365,7 +369,9 @@ GetManualText(lang) {
 
             • 클립보드 이미지 크기: Original Size 또는 400~1600px
             • 파일 저장 프리셋: PNG(Doc/Pic 100%), JPG 90%(Doc 83%·Pic 70%), JPG 80%(65%·50%), JPG 70%(50%·35%)
-            • 플로팅 캡처 창 테두리: General 탭에서 색상(6종) 및 두께(1~5px) 선택
+            • 플로팅 캡처 창 테두리(Floating Window Border): General 탭에서 색상(6종) 및 두께(1~5px) 선택
+            • 복사/저장 이미지 테두리(Copied / Saved Border): General 탭에서 별도 색상 및 두께(없음 0px 또는 1~5px, 기본 검정 1px) 선택
+            • 하단 미니 툴바 표시(T): General 탭에서 켜기/끄기 가능 (T 키·× 버튼과 자동 저장 연동)
             • 저장 폴더(Ctrl+S): General 탭에서 이미지 저장 위치 선택 (기본: 바탕화면)
             • About 탭: GitHub 최신 버전 확인 및 검증된 설치 파일(Setup/EXE) 다운로드·실행
             • 번역 단축키: Win+CapsLock 등 5가지 옵션
@@ -386,6 +392,7 @@ GetManualText(lang) {
             1. 📸 Przechwytywanie ekranu  (Win + przeciągnij myszą)
                - Przytrzymaj klawisz Win i przeciągnij lewym przyciskiem myszy.
                - Zaznaczony obszar pojawi się jako okno pływające; kopiowanie zależy od ustawienia automatycznego kopiowania.
+               - Win + Shift + przeciągnij: natychmiastowy lokalny OCR bez okna pływającego
 
             2. 🌐 Tłumaczenie zaznaczonego tekstu  (Win + CapsLock)
                - Zaznacz tekst, a następnie naciśnij Win + CapsLock.
@@ -402,6 +409,9 @@ GetManualText(lang) {
 
             • Podwójne kliknięcie: minimalizuj/przywróć
             • Przeciąganie: przesuń okno
+            • Ctrl + kółko / Alt + kółko: powiększenie (50~200%, min. 10 px) / przezroczystość (30~100%)
+            • Klawisz T: pokaż/ukryj dolny mini pasek (× na pasku ukrywa; również w Ustawienia → General)
+              - 7 narzędzi rysowania na pasku działa w trybie ciągłym (kliknij ponownie lub Esc, aby wyłączyć)
             • Prawy przycisk myszy: menu kontekstowe
               🔤 Extract Text (Local OCR): rozpoznaj tekst lokalnie bez wysyłania obrazu
 
@@ -412,13 +422,13 @@ GetManualText(lang) {
               🔢 Ctrl + Alt + kliknięcie: znacznik numeru 1, 2, 3… (lub menu → Number Pin)
               🌫️ Menu → Mosaic: zamazanie obszaru mozaiką
               ✍️ Shift + Ctrl + kliknięcie: adnotacja tekstowa (kolor, rozmiar i pogrubienie w Edit Tools)
-              ↩️ Ctrl + Z: cofnij rysowanie
+              ↩️ Ctrl + Z / ↪️ Ctrl + Y: cofnij / ponów rysowanie
 
               📋 Ctrl + C: kopiuj do schowka
               📐 Ctrl + 0: ustaw oryginalny rozmiar i skopiuj
               📐 Ctrl + 1~7: ustaw szerokość 400~1600 px i skopiuj
               💾 Ctrl + S: zapisz JPG/PNG w ustawionym folderze
-              Esc: zamknij bieżące okno
+              Esc: anuluj przeciąganie lub wyłącz aktywne narzędzie → w spoczynku zamknij bieżące okno
               Ctrl + Esc: zamknij wszystkie okna
 
 
@@ -435,7 +445,9 @@ GetManualText(lang) {
 
             • Rozmiar obrazu: oryginalny lub szerokość 400~1600 px
             • Ustawienie zapisu: PNG 100% lub JPG 90/80/70% z szacunkami Doc/Pic
-            • Obramowanie pływającego okna: wybór koloru (6 opcji) i grubości (1~5 px) na karcie General
+            • Obramowanie okna (Floating Window Border): kolor (6 opcji) i grubość (1~5 px) na karcie General
+            • Obramowanie kopii/zapisu (Copied / Saved Border): osobny kolor i grubość (Brak 0 px lub 1~5 px, domyślnie Black 1 px) na karcie General
+            • Dolny mini pasek (T): włączanie/wyłączanie na karcie General (synchronizacja z T i ×)
             • Karta About: sprawdzanie aktualizacji GitHub i uruchamianie zweryfikowanego instalatora (Setup/EXE)
             • Skrót do tłumaczenia: 5 opcji
             • Język tłumaczenia: 49 języków europejskich
@@ -455,6 +467,7 @@ GetManualText(lang) {
             1. 📸 Bildschirmaufnahme  (Win + Maus ziehen)
                - Halten Sie Win gedrückt und ziehen Sie mit der linken Maustaste.
                - Der Bereich erscheint als schwebendes Fenster; das Kopieren folgt der Auto-Kopieren-Einstellung.
+               - Win + Shift + Ziehen: sofortige lokale OCR ohne schwebendes Fenster
 
             2. 🌐 Markierten Text übersetzen  (Win + CapsLock)
                - Wählen Sie Text aus und drücken Sie Win + CapsLock.
@@ -471,6 +484,9 @@ GetManualText(lang) {
 
             • Doppelklick: Minimieren/Wiederherstellen
             • Ziehen: Fenster verschieben
+            • Strg + Mausrad / Alt + Mausrad: Zoom (50~200%, mind. 10 px) / Transparenz (30~100%)
+            • Taste T: Untere Mini-Symbolleiste ein-/ausblenden (× auf der Leiste blendet aus; auch unter Einstellungen → General)
+              - Alle 7 Zeichenwerkzeuge der Leiste bleiben im Dauermodus aktiv (erneut klicken oder Esc zum Beenden)
             • Rechtsklick: Kontextmenü
               🔤 Extract Text (Local OCR): Text lokal erkennen, ohne das Bild hochzuladen
 
@@ -481,13 +497,13 @@ GetManualText(lang) {
               🔢 Strg + Alt + Klick: Nummern-Pin 1, 2, 3… (oder Rechtsklick → Number Pin)
               🌫️ Rechtsklick → Mosaic: Bereich verpixeln
               ✍️ Shift + Strg + Klick: Textkommentar (Farbe, Größe & Fett unter Edit Tools)
-              ↩️ Strg + Z: Zeichnung rückgängig machen
+              ↩️ Strg + Z / ↪️ Strg + Y: Zeichnung rückgängig machen / wiederherstellen
 
               📋 Strg + C: In Zwischenablage kopieren
               📐 Strg + 0: Originalgröße einstellen und kopieren
               📐 Strg + 1~7: 400~1600 px einstellen und kopieren
               💾 Strg + S: JPG/PNG im ausgewählten Ordner speichern
-              Esc: Aktuelles Fenster schließen
+              Esc: Ziehen abbrechen oder aktives Werkzeug lösen → sonst aktuelles Fenster schließen
               Strg + Esc: Alle Fenster schließen
 
 
@@ -504,7 +520,9 @@ GetManualText(lang) {
 
             • Bildgröße: Originalgröße oder 400~1600 px Breite
             • Speicherprofil: PNG 100% oder JPG 90/80/70% mit Doc/Pic-Schätzwerten
-            • Rahmen des schwebenden Aufnahmefensters: Farbe (6 Optionen) und Breite (1~5 px) unter General
+            • Fensterrahmen (Floating Window Border): Farbe (6 Optionen) und Breite (1~5 px) unter General
+            • Kopier-/Speicherrahmen (Copied / Saved Border): eigene Farbe & Breite (Aus 0 px oder 1~5 px, Standard Black 1 px) unter General
+            • Untere Mini-Symbolleiste (T): unter General ein-/ausschalten (wird mit T und × gespeichert)
             • About-Tab: GitHub-Updates prüfen und verifizierten Installer (Setup/EXE) starten
             • Übersetzungs-Tastenkürzel: 5 Optionen
             • Übersetzungssprache: 49 europäische Sprachen
@@ -524,6 +542,7 @@ GetManualText(lang) {
             1. 📸 Capture d'écran  (Win + glisser la souris)
                - Maintenez Win et glissez avec le bouton gauche de la souris.
                - La zone s'affiche en fenêtre flottante ; la copie suit le réglage de copie automatique.
+               - Win + Shift + glisser : OCR local instantané sans fenêtre flottante
 
             2. 🌐 Traduire le texte sélectionné  (Win + CapsLock)
                - Sélectionnez du texte, puis appuyez sur Win + CapsLock.
@@ -540,6 +559,9 @@ GetManualText(lang) {
 
             • Double-clic : minimiser/restaurer
             • Glisser : déplacer la fenêtre
+            • Ctrl + molette / Alt + molette : zoom (50~200 %, min. 10 px) / opacité (30~100 %)
+            • Touche T : afficher/masquer la mini-barre inférieure (× sur la barre la masque ; aussi dans Paramètres → General)
+              - Les 7 outils de dessin de la barre restent actifs en mode continu (recliquer ou Échap pour quitter)
             • Clic droit : menu contextuel
               🔤 Extract Text (Local OCR) : reconnaître le texte localement, sans envoyer l'image
 
@@ -550,14 +572,14 @@ GetManualText(lang) {
               🔢 Ctrl + Alt + clic : repère numéroté 1, 2, 3… (ou clic droit → Number Pin)
               🌫️ Clic droit → Mosaic : pixelliser une zone
               ✍️ Shift + Ctrl + clic : annotation texte (couleur, taille et gras dans Edit Tools)
-              ↩️ Ctrl + Z : annuler le dessin
+              ↩️ Ctrl + Z / ↪️ Ctrl + Y : annuler / rétablir le dessin
 
               📋 Ctrl + C : copier dans le presse-papiers
               📐 Ctrl + 0 : taille originale et copie
               📐 Ctrl + 1~7 : régler 400~1600 px et copier
               💾 Ctrl + S : enregistrer en JPG/PNG dans le dossier choisi
-              Esc : fermer la fenêtre actuelle
-              Ctrl + Esc : fermer toutes les fenêtres
+              Échap : annuler le glissement ou quitter l'outil actif → sinon fermer la fenêtre actuelle
+              Ctrl + Échap : fermer toutes les fenêtres
 
 
             🪟 Gestion des fenêtres
@@ -573,7 +595,9 @@ GetManualText(lang) {
 
             • Taille de l'image : originale ou largeur 400~1600 px
             • Profil : PNG 100 % ou JPG 90/80/70 % avec estimations Doc/Pic
-            • Bordure de la fenêtre flottante : couleur (6 choix) et épaisseur (1~5 px) dans General
+            • Bordure de fenêtre (Floating Window Border) : couleur (6 choix) et épaisseur (1~5 px) dans General
+            • Bordure copiée/enregistrée (Copied / Saved Border) : couleur et épaisseur dédiées (Aucune 0 px ou 1~5 px, défaut Black 1 px) dans General
+            • Mini-barre inférieure (T) : activer/désactiver dans General (synchronisé avec T et ×)
             • Onglet About : vérifier les mises à jour GitHub et lancer l'installeur vérifié (Setup/EXE)
             • Raccourci de traduction : 5 options
             • Langue de traduction : 49 langues européennes
@@ -593,6 +617,7 @@ GetManualText(lang) {
             1. 📸 Captura de pantalla  (Win + arrastrar ratón)
                - Mantenga Win pulsado y arrastre con el botón izquierdo del ratón.
                - El área aparece como ventana flotante; la copia depende del ajuste de copia automática.
+               - Win + Shift + arrastrar: OCR local instantáneo sin ventana flotante
 
             2. 🌐 Traducir texto seleccionado  (Win + CapsLock)
                - Seleccione el texto y pulse Win + CapsLock.
@@ -609,6 +634,9 @@ GetManualText(lang) {
 
             • Doble clic: minimizar/restaurar
             • Arrastrar: mover la ventana
+            • Ctrl + rueda / Alt + rueda: zoom (50~200%, mín. 10 px) / opacidad (30~100%)
+            • Tecla T: mostrar/ocultar la mini barra inferior (× en la barra la oculta; también en Configuración → General)
+              - Las 7 herramientas de dibujo de la barra quedan en modo continuo (vuelva a pulsar o Esc para salir)
             • Clic derecho: menú contextual
               🔤 Extract Text (Local OCR): reconocer texto localmente sin enviar la imagen
 
@@ -619,13 +647,13 @@ GetManualText(lang) {
               🔢 Ctrl + Alt + clic: marcador numerado 1, 2, 3… (o clic derecho → Number Pin)
               🌫️ Clic derecho → Mosaic: pixelar un área
               ✍️ Shift + Ctrl + clic: nota de texto (color, tamaño y negrita en Edit Tools)
-              ↩️ Ctrl + Z: deshacer dibujo
+              ↩️ Ctrl + Z / ↪️ Ctrl + Y: deshacer / rehacer dibujo
 
               📋 Ctrl + C: copiar al portapapeles
               📐 Ctrl + 0: tamaño original y copiar
               📐 Ctrl + 1~7: ajustar 400~1600 px y copiar
               💾 Ctrl + S: guardar JPG/PNG en la carpeta elegida
-              Esc: cerrar ventana actual
+              Esc: cancelar arrastre o soltar herramienta activa → en reposo cierra la ventana actual
               Ctrl + Esc: cerrar todas las ventanas
 
 
@@ -642,7 +670,9 @@ GetManualText(lang) {
 
             • Tamaño de imagen: original o ancho 400~1600 px
             • Perfil: PNG 100% o JPG 90/80/70% con estimaciones Doc/Pic
-            • Borde de la ventana flotante: color (6 opciones) y grosor (1~5 px) en General
+            • Borde de ventana (Floating Window Border): color (6 opciones) y grosor (1~5 px) en General
+            • Borde al copiar/guardar (Copied / Saved Border): color y grosor propios (Ninguno 0 px o 1~5 px, por defecto Black 1 px) en General
+            • Mini barra inferior (T): activar/desactivar en General (se guarda con T y ×)
             • Pestaña About: buscar actualizaciones de GitHub y ejecutar el instalador verificado (Setup/EXE)
             • Atajo de traducción: 5 opciones
             • Idioma de traducción: 49 idiomas europeos
@@ -662,6 +692,7 @@ GetManualText(lang) {
         1. 📸 Screen Capture  (Win + Mouse Drag)
            - Hold Win and drag with the left mouse button.
            - The selected area appears as an always-on-top floating window; clipboard copy follows the Auto-copy setting.
+           - Win + Shift + Drag: instant local OCR without opening a floating clip window
 
         2. 🌐 Translate Selected Text  (Win + CapsLock)
            - Select text, then press Win + CapsLock.
@@ -679,6 +710,9 @@ GetManualText(lang) {
 
         • Double-click: Minimize/Restore (mini size ↔ original)
         • Drag: Move window
+        • Ctrl + Wheel / Alt + Wheel: Zoom (50~200%, min 10 px) / Opacity (30~100%)
+        • T key: Show/hide bottom mini toolbar (toolbar × hides it; also in Settings → General)
+          - All 7 drawing tools on the toolbar stay in continuous mode (click again or press Esc to exit)
         • Right-click: Context menu
           🔤 Extract Text (Local OCR): recognize text locally without uploading the image
 
@@ -689,13 +723,13 @@ GetManualText(lang) {
           🔢 Ctrl + Alt + Click: Stamp a numbered pin where you click (1, 2, 3… auto-increment, or right-click menu → Number Pin)
           🌫️ Right-click menu → Mosaic: Pixelate the dragged area (mask sensitive info)
           ✍️ Shift + Ctrl + Click: Add text markup (customize color, size & bold in Settings → Edit Tools)
-          ↩️ Ctrl + Z: Undo drawing
+          ↩️ Ctrl + Z / ↪️ Ctrl + Y: Undo / Redo drawing
 
           📋 Ctrl + C: Copy image to clipboard
           📐 Ctrl + 0: Set Original Size and copy at original dimensions
           📐 Ctrl + 1~7: Set width to 400~1600 px and copy immediately
           💾 Ctrl + S: Save a JPG/PNG to the selected folder with current output settings (default: Desktop)
-          Esc: Close current capture window
+          Esc: Cancel active drag or exit active drawing tool → when idle, close current clip window
           Ctrl + Esc: Close all capture windows
 
 
@@ -712,7 +746,9 @@ GetManualText(lang) {
 
         • Clipboard image size: Original Size or 400~1600 px width
         • File-save preset: PNG (Doc/Pic 100%), JPG 90% (Doc 83%·Pic 70%), JPG 80% (65%·50%), JPG 70% (50%·35%)
-        • Floating capture window border: choose color (6 presets) and thickness (1~5 px) on General
+        • Floating Window Border: choose color (6 presets) and thickness (1~5 px) on General
+        • Copied / Saved Border: choose independent color and thickness (None 0 px or 1~5 px, default Black 1 px) on General
+        • Bottom mini toolbar (T): enable/disable on General (synced and saved with T key and × button)
         • Save folder (Ctrl+S): Choose the image save location on the General tab (default: Desktop)
         • About tab: Check GitHub updates and launch the verified installer (Setup/EXE)
         • Translation hotkey: 5 options available

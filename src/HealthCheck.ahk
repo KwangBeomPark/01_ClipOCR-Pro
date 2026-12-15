@@ -60,10 +60,16 @@ RunHealthCheckSuite(errors) {
         && GetSettingSection("OutputImageBorder") == "Image"
         && GetSettingSection("OutputImageBorderColor") == "Image"
         && GetSettingSection("OutputImageBorderWidth") == "Image"
+        && GetSettingSection("ClipToolbarEnabled") == "General"
         && GetSettingSection("TranslateLang") == "Translation"
         && GetSettingSection("OcrEngine") == "OCR"
         && GetSettingSection("MigratedFromRegistry") == "System"
         && GetSettingSection("SaveFolder") == "General", "SettingsManager section mapping")
+    Check(() => NormalizeClipToolbarEnabled(1) && NormalizeClipToolbarEnabled("true")
+        && NormalizeClipToolbarEnabled("invalid") && !NormalizeClipToolbarEnabled(0)
+        && !NormalizeClipToolbarEnabled("0") && !NormalizeClipToolbarEnabled("false"),
+        "clip toolbar enabled normalization")
+    Check(() => CheckManualTextsCoverage(), "6-language manual documents toolbar, borders, and shortcuts")
     Check(() => IsTextTranslateHotkeySupported("#CapsLock") && IsTextTranslateHotkeySupported("^!CapsLock"),
         "translation hotkey validation")
     Check(() => IsValidTextTranslateFontSize(8) && IsValidTextTranslateFontSize(18)
@@ -207,6 +213,7 @@ RunHealthCheckSuite(errors) {
         }
     }
     Check(() => CheckSettingsSetterFailure(), "settings setters keep runtime state after failed save")
+    Check(() => CheckClipToolbarPersistence(), "clip toolbar persistence and T/hide sync")
     Check(() => CheckClipWinBorderGeometry(), "floating clip border geometry across resize and restore")
     Check(() => CheckOcrPopupLayout(), "OCR popup starts on ORIGINAL with non-overlapping layout")
     Check(() => CheckOcrPopupLangMapping(), "OCR popup language dropdown maps Tesseract and custom tags safely")
@@ -238,13 +245,144 @@ CheckOutputBorderSummaryLocalization() {
     }
 }
 
+CheckManualTextsCoverage() {
+    for _, lang in ["ko", "en", "pl", "de", "fr", "es"] {
+        txt := GetManualText(lang)
+        hasRedo := (lang == "de") ? InStr(txt, "Strg + Y") : InStr(txt, "Ctrl + Y")
+        if (!InStr(txt, "Copied / Saved Border") || !InStr(txt, "Floating Window Border")
+            || !InStr(txt, "(T)") || !InStr(txt, "Win + Shift") || !hasRedo)
+            return false
+    }
+    return true
+}
+
+CheckClipToolbarPersistence() {
+    global CONFIG_DIR, CONFIG_FILE, REG_PATH, CLIP_TOOLBAR_ENABLED, CLIP_TOOLBAR_PREF_DIRTY, DASHBOARD_TOOLBAR_SYNC_FN
+    oldDir := CONFIG_DIR
+    oldFile := CONFIG_FILE
+    hasReg := IsSet(REG_PATH)
+    oldReg := hasReg ? REG_PATH : ""
+    oldEnabled := CLIP_TOOLBAR_ENABLED
+    oldDirty := CLIP_TOOLBAR_PREF_DIRTY
+    oldSyncFn := DASHBOARD_TOOLBAR_SYNC_FN
+    fixtureDir := A_Temp "\clipocr-toolbar-pref-" DllCall("GetCurrentProcessId") "-" A_TickCount
+    CONFIG_DIR := fixtureDir
+    CONFIG_FILE := CONFIG_DIR "\config.ini"
+    locked := 0
+    try {
+        REG_PATH := "HKCU\Software\ClipOCR-Health-Fixture-NoUserSettings"
+        CLIP_TOOLBAR_ENABLED := true
+        CLIP_TOOLBAR_PREF_DIRTY := false
+        syncCalls := 0
+        DASHBOARD_TOOLBAR_SYNC_FN := () => (syncCalls++)
+        if !SetClipToolbarEnabled(false) || CLIP_TOOLBAR_ENABLED || CLIP_TOOLBAR_PREF_DIRTY
+            return false
+        if (!TryReadLocalSetting("ClipToolbarEnabled", &savedVal) || savedVal != "0")
+            return false
+        if !ToggleClipToolbar() || !CLIP_TOOLBAR_ENABLED || CLIP_TOOLBAR_PREF_DIRTY || syncCalls != 1
+            return false
+        if (!TryReadLocalSetting("ClipToolbarEnabled", &savedVal) || savedVal != "1")
+            return false
+        if !ToggleClipToolbar(false) || CLIP_TOOLBAR_ENABLED || CLIP_TOOLBAR_PREF_DIRTY || syncCalls != 2
+            return false
+        if (!TryReadLocalSetting("ClipToolbarEnabled", &savedVal) || savedVal != "0")
+            return false
+        ; When config.ini is locked, ToggleClipToolbar updates runtime state so the user is not stuck,
+        ; marks CLIP_TOOLBAR_PREF_DIRTY so a later Settings Save retries persistence, and invokes sync callback.
+        locked := FileOpen(CONFIG_FILE, "r-wd")
+        if (ToggleClipToolbar(true) || !CLIP_TOOLBAR_ENABLED || !CLIP_TOOLBAR_PREF_DIRTY || syncCalls != 3)
+            return false
+        locked.Close(), locked := 0
+        if !SetClipToolbarEnabled(true) || CLIP_TOOLBAR_PREF_DIRTY
+            return false
+        if (!TryReadLocalSetting("ClipToolbarEnabled", &savedVal) || savedVal != "1")
+            return false
+
+        ; Checkbox double-toggle back to live value clears edited state, so a subsequent failed hide (×)
+        ; still syncs the checkbox to 0 and Settings Save persists 0 instead of re-enabling the toolbar.
+        fakeChk := { Value: 1 }
+        dlgEdited := false
+        DASHBOARD_TOOLBAR_SYNC_FN := () => SyncClipToolbarCheckboxState(fakeChk, &dlgEdited, CLIP_TOOLBAR_ENABLED)
+        fakeChk.Value := 0
+        dlgEdited := (!!fakeChk.Value != !!CLIP_TOOLBAR_ENABLED)
+        if !dlgEdited
+            return false
+        fakeChk.Value := 1
+        dlgEdited := (!!fakeChk.Value != !!CLIP_TOOLBAR_ENABLED)
+        if dlgEdited
+            return false
+        locked := FileOpen(CONFIG_FILE, "r-wd")
+        if (ToggleClipToolbar(false) || CLIP_TOOLBAR_ENABLED || !CLIP_TOOLBAR_PREF_DIRTY || fakeChk.Value != 0)
+            return false
+        locked.Close(), locked := 0
+        if !ShouldSaveClipToolbarSetting(fakeChk.Value, CLIP_TOOLBAR_ENABLED, CLIP_TOOLBAR_PREF_DIRTY)
+            return false
+        if !SetClipToolbarEnabled(fakeChk.Value) || CLIP_TOOLBAR_ENABLED || CLIP_TOOLBAR_PREF_DIRTY
+            return false
+        if (!TryReadLocalSetting("ClipToolbarEnabled", &savedVal) || savedVal != "0")
+            return false
+
+        ; Interleaved case: uncheck in Settings (1->0), hide via × while locked (runtime=0, dirty=true) -> agrees so edited clears;
+        ; if user explicitly re-checks (0->1), Settings Save persists 1 (WYSIWYG).
+        if !SetClipToolbarEnabled(true)
+            return false
+        fakeChk.Value := 0
+        dlgEdited := (!!fakeChk.Value != !!CLIP_TOOLBAR_ENABLED)
+        locked := FileOpen(CONFIG_FILE, "r-wd")
+        if (ToggleClipToolbar(false) || CLIP_TOOLBAR_ENABLED || !CLIP_TOOLBAR_PREF_DIRTY || dlgEdited)
+            return false
+        locked.Close(), locked := 0
+        fakeChk.Value := 1
+        dlgEdited := (!!fakeChk.Value != !!CLIP_TOOLBAR_ENABLED)
+        if (!dlgEdited || !ShouldSaveClipToolbarSetting(fakeChk.Value, CLIP_TOOLBAR_ENABLED, CLIP_TOOLBAR_PREF_DIRTY))
+            return false
+        if !SetClipToolbarEnabled(fakeChk.Value) || !CLIP_TOOLBAR_ENABLED || CLIP_TOOLBAR_PREF_DIRTY
+            return false
+        if (!TryReadLocalSetting("ClipToolbarEnabled", &savedVal) || savedVal != "1")
+            return false
+        return true
+    } finally {
+        if locked
+            locked.Close()
+        CONFIG_DIR := oldDir
+        CONFIG_FILE := oldFile
+        if hasReg
+            REG_PATH := oldReg
+        else
+            REG_PATH := unset
+        CLIP_TOOLBAR_ENABLED := oldEnabled
+        CLIP_TOOLBAR_PREF_DIRTY := oldDirty
+        DASHBOARD_TOOLBAR_SYNC_FN := oldSyncFn
+        try {
+            if DirExist(fixtureDir)
+                DirDelete(fixtureDir, true)
+        }
+    }
+}
+
 CheckSettingsSetterFailure() {
-    global CONFIG_DIR, CONFIG_FILE, REG_PATH, SAVE_FOLDER, SAVE_FOLDER_SOURCE, AUTO_CLIPBOARD
+    global CONFIG_DIR, CONFIG_FILE, REG_PATH, SAVE_FOLDER, SAVE_FOLDER_SOURCE, AUTO_CLIPBOARD, CLIP_TOOLBAR_ENABLED
     global OCR_ENGINE, OCR_LANGUAGES, CLIP_WIDTH, JPG_QUALITY
     global WINDOW_BORDER_COLOR, WINDOW_BORDER_WIDTH, OUTPUT_IMAGE_BORDER_COLOR, OUTPUT_IMAGE_BORDER_WIDTH
     global SAVE_IMAGE_FORMAT, TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_FONT_SIZE
     oldDir := CONFIG_DIR
     oldFile := CONFIG_FILE
+    hasReg := IsSet(REG_PATH), oldReg := hasReg ? REG_PATH : ""
+    hasSaveFolder := IsSet(SAVE_FOLDER), oldSaveFolder := hasSaveFolder ? SAVE_FOLDER : ""
+    hasSaveSrc := IsSet(SAVE_FOLDER_SOURCE), oldSaveSrc := hasSaveSrc ? SAVE_FOLDER_SOURCE : ""
+    hasAuto := IsSet(AUTO_CLIPBOARD), oldAuto := hasAuto ? AUTO_CLIPBOARD : true
+    oldToolbarEnabled := CLIP_TOOLBAR_ENABLED
+    hasOcrEng := IsSet(OCR_ENGINE), oldOcrEng := hasOcrEng ? OCR_ENGINE : "auto"
+    hasOcrLangs := IsSet(OCR_LANGUAGES), oldOcrLangs := hasOcrLangs ? OCR_LANGUAGES : ""
+    hasClipW := IsSet(CLIP_WIDTH), oldClipW := hasClipW ? CLIP_WIDTH : 1000
+    hasWinBColor := IsSet(WINDOW_BORDER_COLOR), oldWinBColor := hasWinBColor ? WINDOW_BORDER_COLOR : "000000"
+    hasWinBW := IsSet(WINDOW_BORDER_WIDTH), oldWinBW := hasWinBW ? WINDOW_BORDER_WIDTH : 1
+    oldOutBColor := OUTPUT_IMAGE_BORDER_COLOR
+    oldOutBW := OUTPUT_IMAGE_BORDER_WIDTH
+    hasJpgQ := IsSet(JPG_QUALITY), oldJpgQ := hasJpgQ ? JPG_QUALITY : 90
+    hasSaveFmt := IsSet(SAVE_IMAGE_FORMAT), oldSaveFmt := hasSaveFmt ? SAVE_IMAGE_FORMAT : "png"
+    oldTrnLang := TEXT_TRANSLATE_LANG
+    oldTrnFont := TEXT_TRANSLATE_FONT_SIZE
     CONFIG_DIR := A_Temp "\clipocr-settings-failure-" DllCall("GetCurrentProcessId") "-" A_TickCount
     CONFIG_FILE := CONFIG_DIR "\config.ini"
     locked := 0
@@ -255,6 +393,7 @@ CheckSettingsSetterFailure() {
         SAVE_FOLDER := "old"
         SAVE_FOLDER_SOURCE := "local"
         AUTO_CLIPBOARD := true
+        CLIP_TOOLBAR_ENABLED := true
         OCR_ENGINE := "auto"
         OCR_LANGUAGES := "en-US"
         CLIP_WIDTH := 1200
@@ -271,6 +410,8 @@ CheckSettingsSetterFailure() {
             throw Error("Save folder changed after failed persistence")
         if SetAutoClipboard(false) || !AUTO_CLIPBOARD
             throw Error("Clipboard state changed after failed persistence")
+        if SetClipToolbarEnabled(false) || !CLIP_TOOLBAR_ENABLED
+            throw Error("Clip toolbar state changed after failed persistence")
         if SetOcrEngine("windows") || OCR_ENGINE != "auto"
             throw Error("OCR engine changed after failed persistence")
         if SetOcrLanguages("ko-KR") || OCR_LANGUAGES != "en-US"
@@ -299,6 +440,55 @@ CheckSettingsSetterFailure() {
             locked.Close()
         CONFIG_DIR := oldDir
         CONFIG_FILE := oldFile
+        if hasReg
+            REG_PATH := oldReg
+        else
+            REG_PATH := unset
+        if hasSaveFolder
+            SAVE_FOLDER := oldSaveFolder
+        else
+            SAVE_FOLDER := unset
+        if hasSaveSrc
+            SAVE_FOLDER_SOURCE := oldSaveSrc
+        else
+            SAVE_FOLDER_SOURCE := unset
+        if hasAuto
+            AUTO_CLIPBOARD := oldAuto
+        else
+            AUTO_CLIPBOARD := unset
+        CLIP_TOOLBAR_ENABLED := oldToolbarEnabled
+        if hasOcrEng
+            OCR_ENGINE := oldOcrEng
+        else
+            OCR_ENGINE := unset
+        if hasOcrLangs
+            OCR_LANGUAGES := oldOcrLangs
+        else
+            OCR_LANGUAGES := unset
+        if hasClipW
+            CLIP_WIDTH := oldClipW
+        else
+            CLIP_WIDTH := unset
+        if hasWinBColor
+            WINDOW_BORDER_COLOR := oldWinBColor
+        else
+            WINDOW_BORDER_COLOR := unset
+        if hasWinBW
+            WINDOW_BORDER_WIDTH := oldWinBW
+        else
+            WINDOW_BORDER_WIDTH := unset
+        OUTPUT_IMAGE_BORDER_COLOR := oldOutBColor
+        OUTPUT_IMAGE_BORDER_WIDTH := oldOutBW
+        if hasJpgQ
+            JPG_QUALITY := oldJpgQ
+        else
+            JPG_QUALITY := unset
+        if hasSaveFmt
+            SAVE_IMAGE_FORMAT := oldSaveFmt
+        else
+            SAVE_IMAGE_FORMAT := unset
+        TEXT_TRANSLATE_LANG := oldTrnLang
+        TEXT_TRANSLATE_FONT_SIZE := oldTrnFont
         ; Retain the unique fixture as inspection evidence.
     }
 }

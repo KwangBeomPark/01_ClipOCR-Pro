@@ -16,12 +16,23 @@ SwitchDashboardPanel(tabIndex, tabBtns, panels) {
     }
 }
 
+ShouldSaveClipToolbarSetting(chkVal, runtimeVal, isDirty) {
+    return (!!chkVal != !!runtimeVal) || !!isDirty
+}
+
+SyncClipToolbarCheckboxState(chk, &userEdited, runtimeVal) {
+    if !userEdited
+        chk.Value := runtimeVal ? 1 : 0
+    else if (!!chk.Value == !!runtimeVal)
+        userEdited := false
+}
+
 SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, BorderWidthCombo, initialBorderColor,
     initialBorderWidth, OutputBorderColorCombo, OutputBorderWidthCombo, initialOutputBorderColor,
-    initialOutputBorderWidth, AutoClipboardChk, initialAutoClipboard, FontSizeEdit, HotkeyCombo, LangCombo,
-    LV_ImageLangs, SaveFolderEdit, saveFolderChosen, OcrEngineCombo, initialOcrEngine, OcrLanguagesEdit,
+    initialOutputBorderWidth, AutoClipboardChk, initialAutoClipboard, ClipToolbarChk, FontSizeEdit, HotkeyCombo,
+    LangCombo, LV_ImageLangs, SaveFolderEdit, saveFolderChosen, OcrEngineCombo, initialOcrEngine, OcrLanguagesEdit,
     initialOcrLanguages, annotationCfg := "") {
-    global IMAGE_TRANSLATE_LANGS, REG_PATH
+    global IMAGE_TRANSLATE_LANGS, REG_PATH, CLIP_TOOLBAR_ENABLED, CLIP_TOOLBAR_PREF_DIRTY
     ; Returns the list of settings that could not be saved (empty means everything succeeded).
     problems := []
 
@@ -35,6 +46,11 @@ SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, Bor
     if (AutoClipboardChk.Value != initialAutoClipboard) {
         if !SetAutoClipboard(AutoClipboardChk.Value)
             problems.Push("Auto-copy / 자동 복사")
+    }
+
+    if ShouldSaveClipToolbarSetting(ClipToolbarChk.Value, CLIP_TOOLBAR_ENABLED, CLIP_TOOLBAR_PREF_DIRTY) {
+        if !SetClipToolbarEnabled(ClipToolbarChk.Value)
+            problems.Push("Mini toolbar / 하단 미니 툴바")
     }
 
     selectedOcrEngine := GetOcrEngineByLabel(OcrEngineCombo.Text)
@@ -122,7 +138,7 @@ SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, Bor
 }
 
 ShowDashboardDialog(initialTab := 1) {
-    global APP_NAME, APP_VERSION, DashboardHwnd, CLIP_WIDTH, WINDOW_BORDER_WIDTH, WINDOW_BORDER_COLOR, OUTPUT_IMAGE_BORDER_COLOR, OUTPUT_IMAGE_BORDER_WIDTH, AUTO_CLIPBOARD, SAVE_IMAGE_FORMAT, JPG_QUALITY, TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_HOTKEY, TEXT_TRANSLATE_FONT_SIZE, IMAGE_TRANSLATE_LANGS, OCR_ENGINE, OCR_LANGUAGES
+    global APP_NAME, APP_VERSION, DashboardHwnd, CLIP_WIDTH, WINDOW_BORDER_WIDTH, WINDOW_BORDER_COLOR, OUTPUT_IMAGE_BORDER_COLOR, OUTPUT_IMAGE_BORDER_WIDTH, AUTO_CLIPBOARD, CLIP_TOOLBAR_ENABLED, DASHBOARD_TOOLBAR_SYNC_FN, SAVE_IMAGE_FORMAT, JPG_QUALITY, TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_HOTKEY, TEXT_TRANSLATE_FONT_SIZE, IMAGE_TRANSLATE_LANGS, OCR_ENGINE, OCR_LANGUAGES
     global ANNOTATION_SYNC_COLOR, ANNOTATION_COMMON_COLOR, ANNOTATION_BOX_COLOR, ANNOTATION_ARROW_COLOR
     global ANNOTATION_NUMBER_BG_COLOR, ANNOTATION_TEXT_COLOR, ANNOTATION_BORDER_WIDTH
     global ANNOTATION_NUMBER_PIN_RADIUS, ANNOTATION_TEXT_FONT_SIZE, ANNOTATION_TEXT_BOLD
@@ -148,7 +164,8 @@ ShowDashboardDialog(initialTab := 1) {
     CloseBtn.SetFont("s16 Bold")
 
     DestroyDash(*) {
-        global DashboardHwnd
+        global DashboardHwnd, DASHBOARD_TOOLBAR_SYNC_FN
+        DASHBOARD_TOOLBAR_SYNC_FN := 0
         try DetachGithubUpdateControls(DashGui.Hwnd)
         if editPreviewToken {
             try Gdip_Shutdown(editPreviewToken)
@@ -222,21 +239,31 @@ ShowDashboardDialog(initialTab := 1) {
     SyncOutputBorderColorState()
 
     initialAutoClipboard := AUTO_CLIPBOARD
-    AutoClipboardChk := DashGui.Add("CheckBox", "x180 y236 w580 h28 Background1E1E24 cCCCCCC" (AUTO_CLIPBOARD ? " Checked" : ""),
+    AutoClipboardChk := DashGui.Add("CheckBox", "x180 y234 w580 h26 Background1E1E24 cCCCCCC" (AUTO_CLIPBOARD ? " Checked" : ""),
         " Auto-copy new captures to clipboard")
     GenPanel.Push(AutoClipboardChk)
 
+    clipToolbarUserEdited := false
+    ClipToolbarChk := DashGui.Add("CheckBox", "x180 y262 w580 h26 Background1E1E24 cCCCCCC" (CLIP_TOOLBAR_ENABLED ? " Checked" : ""),
+        " Show bottom mini toolbar on active clip (T)")
+    ClipToolbarChk.OnEvent("Click", (*) => (clipToolbarUserEdited := (!!ClipToolbarChk.Value != !!CLIP_TOOLBAR_ENABLED)))
+    SyncDashboardClipToolbar(*) {
+        SyncClipToolbarCheckboxState(ClipToolbarChk, &clipToolbarUserEdited, CLIP_TOOLBAR_ENABLED)
+    }
+    DASHBOARD_TOOLBAR_SYNC_FN := SyncDashboardClipToolbar
+    GenPanel.Push(ClipToolbarChk)
+
     ; Save location (Ctrl+S destination)
-    GenPanel.Push(DashGui.Add("Text", "x180 y272 w580 h1 Background3F3F46", ""))
-    lblSave := DashGui.Add("Text", "x180 y284 w580 h22 +BackgroundTrans cFFFFFF", "Save to File (Ctrl+S)")
+    GenPanel.Push(DashGui.Add("Text", "x180 y296 w580 h1 Background3F3F46", ""))
+    lblSave := DashGui.Add("Text", "x180 y308 w580 h22 +BackgroundTrans cFFFFFF", "Save to File (Ctrl+S)")
     lblSave.SetFont("s10 Bold")
     GenPanel.Push(lblSave)
-    GenPanel.Push(DashGui.Add("Text", "x180 y316 w110 h22 +BackgroundTrans cCCCCCC", "Save Folder"))
+    GenPanel.Push(DashGui.Add("Text", "x180 y340 w110 h22 +BackgroundTrans cCCCCCC", "Save Folder"))
     initialSaveFolder := GetSaveFolder()
     saveFolderChosen := false
-    SaveFolderEdit := DashGui.Add("Edit", "x295 y312 w305 h28 ReadOnly", initialSaveFolder)
+    SaveFolderEdit := DashGui.Add("Edit", "x295 y336 w305 h28 ReadOnly", initialSaveFolder)
     GenPanel.Push(SaveFolderEdit)
-    BrowseSaveBtn := DashGui.Add("Button", "x610 y311 w150 h28", "📁 Browse…")
+    BrowseSaveBtn := DashGui.Add("Button", "x610 y335 w150 h28", "📁 Browse…")
     GenPanel.Push(BrowseSaveBtn)
 
     BrowseSaveFolder(*) {
@@ -249,17 +276,17 @@ ShowDashboardDialog(initialTab := 1) {
     }
     BrowseSaveBtn.OnEvent("Click", BrowseSaveFolder)
 
-    GenPanel.Push(DashGui.Add("Text", "x180 y352 w580 h1 Background3F3F46", ""))
+    GenPanel.Push(DashGui.Add("Text", "x180 y376 w580 h1 Background3F3F46", ""))
 
-    lbl2 := DashGui.Add("Text", "x180 y364 w580 h22 +BackgroundTrans cFFFFFF", "System Settings")
+    lbl2 := DashGui.Add("Text", "x180 y388 w580 h22 +BackgroundTrans cFFFFFF", "System Settings")
     lbl2.SetFont("s10 Bold")
     GenPanel.Push(lbl2)
-    GenPanel.Push(DashGui.Add("Text", "x180 y394 w580 h62 Background2A2D3C", ""))
+    GenPanel.Push(DashGui.Add("Text", "x180 y418 w580 h62 Background2A2D3C", ""))
     isStartup := IsStartupEnabled()
-    StartupChk := DashGui.Add("CheckBox", "x195 y402 w550 h26 Background2A2D3C cWhite" (isStartup ? " Checked" : ""), "  Run app when Windows starts")
+    StartupChk := DashGui.Add("CheckBox", "x195 y426 w550 h26 Background2A2D3C cWhite" (isStartup ? " Checked" : ""), "  Run app when Windows starts")
     StartupChk.SetFont("s10 Bold", "Segoe UI")
     GenPanel.Push(StartupChk)
-    GenPanel.Push(DashGui.Add("Text", "x198 y430 w540 h20 Background2A2D3C cA0A0A0", "Creates a Startup folder shortcut after Save and Close."))
+    GenPanel.Push(DashGui.Add("Text", "x198 y454 w540 h20 Background2A2D3C cA0A0A0", "Creates a Startup folder shortcut after Save and Close."))
 
     ; 2. Edit Tools Panel (Annotation colors, sizes, and live preview)
     EditPanel := []
@@ -697,15 +724,17 @@ ShowDashboardDialog(initialTab := 1) {
         }
         problems := SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, BorderWidthCombo,
             initialBorderColor, initialBorderWidth, OutputBorderColorCombo, OutputBorderWidthCombo,
-            initialOutputBorderColor, initialOutputBorderWidth, AutoClipboardChk, initialAutoClipboard, FontSizeEdit,
-            HotkeyCombo, LangCombo, LV_ImageLangs, SaveFolderEdit, saveFolderChosen, OcrEngineCombo, initialOcrEngine,
-            OcrLanguagesEdit, initialOcrLanguages, editCfgToSave)
+            initialOutputBorderColor, initialOutputBorderWidth, AutoClipboardChk, initialAutoClipboard, ClipToolbarChk,
+            FontSizeEdit, HotkeyCombo, LangCombo, LV_ImageLangs, SaveFolderEdit, saveFolderChosen, OcrEngineCombo,
+            initialOcrEngine, OcrLanguagesEdit, initialOcrLanguages, editCfgToSave)
         if (problems.Length == 0) {
             ShowTimedTooltip("✅ All settings saved.", 1500)
             DestroyDash()
         } else {
             ; Sync initial baselines with any settings that succeeded before keeping the dialog open for retry.
             initialAutoClipboard := AUTO_CLIPBOARD
+            if (!!ClipToolbarChk.Value == !!CLIP_TOOLBAR_ENABLED)
+                clipToolbarUserEdited := false
             initialBorderColor := WINDOW_BORDER_COLOR
             initialBorderWidth := WINDOW_BORDER_WIDTH
             initialOutputBorderColor := OUTPUT_IMAGE_BORDER_COLOR
