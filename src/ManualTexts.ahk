@@ -372,6 +372,7 @@ GetManualText(lang) {
             • 플로팅 캡처 창 테두리(Floating Window Border): General 탭에서 색상(6종) 및 두께(1~5px) 선택
             • 복사/저장 이미지 테두리(Copied / Saved Border): General 탭에서 별도 색상 및 두께(없음 0px 또는 1~5px, 기본 검정 1px) 선택
             • 하단 미니 툴바 표시(T): General 탭에서 켜기/끄기 가능 (T 키·× 버튼과 자동 저장 연동)
+            • 캡처 시 화면 정지(Freeze screen on capture): General 탭에서 켜기/끄기 (기본 켜짐, 드래그 시작 시점 화면 정지)
             • 저장 폴더(Ctrl+S): General 탭에서 이미지 저장 위치 선택 (기본: 바탕화면)
             • About 탭: GitHub 최신 버전 확인 및 검증된 설치 파일(Setup/EXE) 다운로드·실행
             • 번역 단축키: Win+CapsLock 등 5가지 옵션
@@ -448,6 +449,7 @@ GetManualText(lang) {
             • Obramowanie okna (Floating Window Border): kolor (6 opcji) i grubość (1~5 px) na karcie General
             • Obramowanie kopii/zapisu (Copied / Saved Border): osobny kolor i grubość (Brak 0 px lub 1~5 px, domyślnie Black 1 px) na karcie General
             • Dolny mini pasek (T): włączanie/wyłączanie na karcie General (synchronizacja z T i ×)
+            • Zatrzymanie ekranu (Freeze screen on capture): włącz/wyłącz na karcie General (domyślnie WŁ.)
             • Karta About: sprawdzanie aktualizacji GitHub i uruchamianie zweryfikowanego instalatora (Setup/EXE)
             • Skrót do tłumaczenia: 5 opcji
             • Język tłumaczenia: 49 języków europejskich
@@ -523,6 +525,7 @@ GetManualText(lang) {
             • Fensterrahmen (Floating Window Border): Farbe (6 Optionen) und Breite (1~5 px) unter General
             • Kopier-/Speicherrahmen (Copied / Saved Border): eigene Farbe & Breite (Aus 0 px oder 1~5 px, Standard Black 1 px) unter General
             • Untere Mini-Symbolleiste (T): unter General ein-/ausschalten (wird mit T und × gespeichert)
+            • Bildschirm einfrieren (Freeze screen on capture): unter General ein-/ausschalten (Standard EIN)
             • About-Tab: GitHub-Updates prüfen und verifizierten Installer (Setup/EXE) starten
             • Übersetzungs-Tastenkürzel: 5 Optionen
             • Übersetzungssprache: 49 europäische Sprachen
@@ -598,6 +601,7 @@ GetManualText(lang) {
             • Bordure de fenêtre (Floating Window Border) : couleur (6 choix) et épaisseur (1~5 px) dans General
             • Bordure copiée/enregistrée (Copied / Saved Border) : couleur et épaisseur dédiées (Aucune 0 px ou 1~5 px, défaut Black 1 px) dans General
             • Mini-barre inférieure (T) : activer/désactiver dans General (synchronisé avec T et ×)
+            • Figer l'écran (Freeze screen on capture) : activer/désactiver dans General (activé par défaut)
             • Onglet About : vérifier les mises à jour GitHub et lancer l'installeur vérifié (Setup/EXE)
             • Raccourci de traduction : 5 options
             • Langue de traduction : 49 langues européennes
@@ -673,6 +677,7 @@ GetManualText(lang) {
             • Borde de ventana (Floating Window Border): color (6 opciones) y grosor (1~5 px) en General
             • Borde al copiar/guardar (Copied / Saved Border): color y grosor propios (Ninguno 0 px o 1~5 px, por defecto Black 1 px) en General
             • Mini barra inferior (T): activar/desactivar en General (se guarda con T y ×)
+            • Congelar pantalla (Freeze screen on capture): activar/desactivar en General (activado por defecto)
             • Pestaña About: buscar actualizaciones de GitHub y ejecutar el instalador verificado (Setup/EXE)
             • Atajo de traducción: 5 opciones
             • Idioma de traducción: 49 idiomas europeos
@@ -749,6 +754,7 @@ GetManualText(lang) {
         • Floating Window Border: choose color (6 presets) and thickness (1~5 px) on General
         • Copied / Saved Border: choose independent color and thickness (None 0 px or 1~5 px, default Black 1 px) on General
         • Bottom mini toolbar (T): enable/disable on General (synced and saved with T key and × button)
+        • Freeze screen on capture: enable/disable on General (default ON; pauses screen as drag starts)
         • Save folder (Ctrl+S): Choose the image save location on the General tab (default: Desktop)
         • About tab: Check GitHub updates and launch the verified installer (Setup/EXE)
         • Translation hotkey: 5 options available

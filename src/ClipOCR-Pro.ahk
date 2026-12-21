@@ -8,7 +8,7 @@
 ; so --health-check and --ocr-file never terminate a running tray instance.
 #SingleInstance Off
 ;@Ahk2Exe-SetMainIcon ..\assets\ClipOCR-Pro.ico
-;@Ahk2Exe-SetVersion 1.8.1.0
+;@Ahk2Exe-SetVersion 1.8.2.0
 ; CLI modes exit before any window or hotkey exists and must never show a dialog: this runs before
 ; the includes and globals so an error anywhere in startup ends the process with a FAIL line.
 global CLI_MODE := (A_Args.Length > 0 && (A_Args[1] == "--health-check" || A_Args[1] == "--ocr-file")) ? A_Args[1] : ""
@@ -27,7 +27,7 @@ if (CLI_MODE != "")
 
 ; ── App metadata ──
 global APP_NAME := "ClipOCR-Pro"
-global APP_VERSION := "1.8.1"
+global APP_VERSION := "1.8.2"
 global APP_ICON_PATH := A_IsCompiled ? A_ScriptFullPath : A_ScriptDir "\..\assets\ClipOCR-Pro.ico"
 global APP_SOURCE_ICON_PATH := A_ScriptDir "\..\assets\ClipOCR-Pro.ico"
 global GITHUB_RELEASES_URL := "https://github.com/KwangBeomPark/01_ClipOCR-Pro/releases"
@@ -73,6 +73,9 @@ global TRANSLATE_CONSENT := false ; One-time consent before sending data to exte
 global TextTranslatePopupHwnd := 0
 global CAPTURE_IN_PROGRESS := false
 global CAPTURE_CANCELLED := false
+global CAPTURE_RELEASE := { recorded: false, x: 0, y: 0, armed: false }
+global CAPTURE_HOOK_HANDLE := 0
+global CAPTURE_HOOK_CB := 0
 global SELECTED_TRANSLATE_STATE := { seq: 0, req: 0, sourceText: "", copyInProgress: false, timerFn: 0 }
 global MAIL_SIZE_CHECK_RUNNING := false
 global CLIPBOARD_OP_IN_PROGRESS := false
@@ -80,8 +83,12 @@ global CLIP_TOOLBAR_GUI := 0
 global CLIP_TOOLBAR_HWND := 0
 global CLIP_TOOLBAR_TARGET_HWND := 0
 global CLIP_TOOLBAR_ENABLED := true
+global FREEZE_ON_CAPTURE := true
 global CLIP_TOOLBAR_PREF_DIRTY := false
 global DASHBOARD_TOOLBAR_SYNC_FN := 0
+global CLIP_TOOLBAR_DEFER_HWND := 0
+global CLIP_SIZEMOVE_HWND := 0
+global CLIP_LAST_CLICK := { hwnd: 0, tick: 0, mouseX: 0, mouseY: 0, winX: 0, winY: 0 }
 global CLIP_TOOLBAR_BTNS := Map()
 global CLIP_TOOLBAR_HOVER_HWND := 0
 global ANNOTATION_MODE := ""
@@ -290,6 +297,7 @@ OnExit AppCleanup
 
 AppCleanup(*) {
     global APP_GDIP_TOKEN, TEMP_FILES, CLIP_TOOLBAR_GUI
+    try DisarmCaptureReleaseTracking()
     try CleanupActiveOcrResources()
     try {
         if IsObject(CLIP_TOOLBAR_GUI)
@@ -438,6 +446,11 @@ if TryReadLocalSetting("ClipToolbarEnabled", &savedToolbarEnabled)
     CLIP_TOOLBAR_ENABLED := NormalizeClipToolbarEnabled(savedToolbarEnabled)
 else
     CLIP_TOOLBAR_ENABLED := true
+
+if TryReadLocalSetting("FreezeCapture", &savedFreezeCapture)
+    FREEZE_ON_CAPTURE := NormalizeFreezeOnCapture(savedFreezeCapture)
+else
+    FREEZE_ON_CAPTURE := true
 
 localCaptureFound := TryReadLocalSetting("CaptureHotkey", &localCaptureHotkey)
 suiteCaptureFound := false
@@ -618,6 +631,7 @@ OnMessage(0x0201, WM_LBUTTONDOWN)     ; WM_LBUTTONDOWN
 OnMessage(0x0203, WM_LBUTTONDOWN)     ; WM_LBUTTONDBLCLK (double click)
 OnMessage(0x0204, WM_RBUTTONDOWN)     ; WM_RBUTTONDOWN (right click)
 OnMessage(0x0006, WM_ACTIVATE)        ; WM_ACTIVATE (sync floating mini toolbar)
+OnMessage(0x0231, WM_ENTERSIZEMOVE)   ; WM_ENTERSIZEMOVE (suppress deferred toolbar during drag)
 OnMessage(0x0232, WM_EXITSIZEMOVE)    ; WM_EXITSIZEMOVE (reposition mini toolbar after drag)
 OnMessage(0x0200, WM_MOUSEMOVE_TOOLBAR) ; WM_MOUSEMOVE (mini toolbar hover tooltips)
 
@@ -674,6 +688,72 @@ CancelActiveCapture(*) {
     CAPTURE_CANCELLED := true
 }
 
+RecordCaptureReleasePos(x, y) {
+    global CAPTURE_RELEASE
+    if (!CAPTURE_RELEASE.armed || CAPTURE_RELEASE.recorded)
+        return false
+    CAPTURE_RELEASE.x := x
+    CAPTURE_RELEASE.y := y
+    CAPTURE_RELEASE.recorded := true
+    return true
+}
+
+CaptureReleaseMouseHookProc(nCode, wParam, lParam) {
+    code := (nCode << 32) >> 32 ; CallbackCreate passes 32-bit signed int nCode zero-extended on 64-bit
+    if (code == 0 && wParam == 0x0202 && lParam) ; HC_ACTION + WM_LBUTTONUP (per-monitor-aware screen coords in MSLLHOOKSTRUCT.pt)
+        RecordCaptureReleasePos(NumGet(lParam, 0, "Int"), NumGet(lParam, 4, "Int"))
+    return DllCall("user32\CallNextHookEx", "Ptr", 0, "Int", code, "UPtr", wParam, "Ptr", lParam, "Ptr")
+}
+
+InstallCaptureReleaseHook() {
+    global CAPTURE_HOOK_HANDLE, CAPTURE_HOOK_CB
+    if CAPTURE_HOOK_HANDLE
+        return true
+    cb := CallbackCreate(CaptureReleaseMouseHookProc, "Fast", 3)
+    if !cb
+        return false
+    hMod := DllCall("kernel32\GetModuleHandleW", "Ptr", 0, "Ptr")
+    hHook := DllCall("user32\SetWindowsHookExW", "Int", 14, "Ptr", cb, "Ptr", hMod, "UInt", 0, "Ptr") ; WH_MOUSE_LL
+    if !hHook {
+        CallbackFree(cb)
+        return false
+    }
+    CAPTURE_HOOK_CB := cb
+    CAPTURE_HOOK_HANDLE := hHook
+    return true
+}
+
+UninstallCaptureReleaseHook() {
+    global CAPTURE_HOOK_HANDLE, CAPTURE_HOOK_CB
+    ok := true
+    if CAPTURE_HOOK_HANDLE {
+        if DllCall("user32\UnhookWindowsHookEx", "Ptr", CAPTURE_HOOK_HANDLE, "Int") {
+            CAPTURE_HOOK_HANDLE := 0
+        } else {
+            ok := false
+            if (A_LastError == 1404) ; ERROR_INVALID_HOOK_HANDLE
+                CAPTURE_HOOK_HANDLE := 0
+        }
+    }
+    if (!CAPTURE_HOOK_HANDLE && CAPTURE_HOOK_CB) {
+        CallbackFree(CAPTURE_HOOK_CB)
+        CAPTURE_HOOK_CB := 0
+    }
+    return ok
+}
+
+ArmCaptureReleaseTracking() {
+    global CAPTURE_RELEASE
+    CAPTURE_RELEASE := { recorded: false, x: 0, y: 0, armed: true }
+    return InstallCaptureReleaseHook()
+}
+
+DisarmCaptureReleaseTracking() {
+    global CAPTURE_RELEASE
+    CAPTURE_RELEASE := { recorded: false, x: 0, y: 0, armed: false }
+    return UninstallCaptureReleaseHook()
+}
+
 CancelActiveAnnotationDrag(*) {
     global ANNOTATION_DRAG_CANCELLED
     ANNOTATION_DRAG_CANCELLED := true
@@ -714,6 +794,9 @@ ScreenClip2Win(clipToClipboard := 0, fromTray := false) {
         return
     CAPTURE_IN_PROGRESS := true
     CAPTURE_CANCELLED := false
+    Area := 0
+    pBitmap := 0
+    bitmapTransferred := false
     try {
         EnsurePerMonitorDpiAwareness()
         Area := SelectArea(fromTray)
@@ -728,7 +811,12 @@ ScreenClip2Win(clipToClipboard := 0, fromTray := false) {
             return
         }
 
-        pBitmap := Gdip_BitmapFromScreen(Area.X "|" Area.Y "|" Area.W "|" Area.H)
+        if (Area.HasProp("pBitmap") && Area.pBitmap) {
+            pBitmap := Area.pBitmap
+            Area.pBitmap := 0
+        } else {
+            pBitmap := Gdip_BitmapFromScreen(Area.X "|" Area.Y "|" Area.W "|" Area.H)
+        }
         if !pBitmap {
             ToolTip(UIText("capture_failed"))
             SetTimer(() => ToolTip(), -3000)
@@ -736,12 +824,18 @@ ScreenClip2Win(clipToClipboard := 0, fromTray := false) {
         }
 
         hwnd := CreateClipWin(pBitmap, Area.X, Area.Y)
+        if hwnd
+            bitmapTransferred := true
 
         if clipToClipboard {
             WinActivate("ahk_id " hwnd)
             SCW_Win2Clipboard()
         }
     } finally {
+        if (IsObject(Area) && Area.HasProp("pBitmap") && Area.pBitmap)
+            try Gdip_DisposeImage(Area.pBitmap)
+        if (pBitmap && !bitmapTransferred)
+            try Gdip_DisposeImage(pBitmap)
         CAPTURE_CANCELLED := false
         CAPTURE_IN_PROGRESS := false
     }
@@ -753,7 +847,9 @@ InstantOcrCapture(fromTray := false) {
         return
     CAPTURE_IN_PROGRESS := true
     CAPTURE_CANCELLED := false
+    Area := 0
     pBitmap := 0
+    ocrReady := false
     try {
         EnsurePerMonitorDpiAwareness()
         Area := SelectArea(fromTray)
@@ -767,13 +863,23 @@ InstantOcrCapture(fromTray := false) {
             ShowTimedTooltip(UIText("capture_drag_hint"), 2200)
             return
         }
-        pBitmap := Gdip_BitmapFromScreen(Area.X "|" Area.Y "|" Area.W "|" Area.H)
+        if (Area.HasProp("pBitmap") && Area.pBitmap) {
+            pBitmap := Area.pBitmap
+            Area.pBitmap := 0
+        } else {
+            pBitmap := Gdip_BitmapFromScreen(Area.X "|" Area.Y "|" Area.W "|" Area.H)
+        }
         if !pBitmap {
             ToolTip(UIText("capture_failed"))
             SetTimer(() => ToolTip(), -3000)
             return
         }
+        ocrReady := true
     } finally {
+        if (IsObject(Area) && Area.HasProp("pBitmap") && Area.pBitmap)
+            try Gdip_DisposeImage(Area.pBitmap)
+        if (pBitmap && !ocrReady)
+            try Gdip_DisposeImage(pBitmap)
         CAPTURE_CANCELLED := false
         CAPTURE_IN_PROGRESS := false
     }
@@ -945,6 +1051,19 @@ SetClipToolbarEnabled(enabled, applyUi := true) {
     return true
 }
 
+NormalizeFreezeOnCapture(value) {
+    return NormalizeSuiteBoolean(value, true)
+}
+
+SetFreezeOnCapture(enabled) {
+    global FREEZE_ON_CAPTURE, REG_PATH
+    value := !!enabled
+    if !SafeRegWriteString(value ? 1 : 0, REG_PATH, "FreezeCapture")
+        return false
+    FREEZE_ON_CAPTURE := value
+    return true
+}
+
 SetOcrEngine(engine) {
     global OCR_ENGINE, REG_PATH
     value := NormalizeOcrEngine(engine)
@@ -1071,12 +1190,162 @@ GetPopupPositionNearMouse(popupW, popupH) {
     }
 }
 
+GetVirtualScreenBounds() {
+    EnsurePerMonitorDpiAwareness()
+    minL := 0, minT := 0, maxR := 0, maxB := 0
+    found := false
+    try {
+        cnt := MonitorGetCount()
+        loop cnt {
+            MonitorGet(A_Index, &l, &t, &r, &b)
+            if !found {
+                minL := l, minT := t, maxR := r, maxB := b
+                found := true
+            } else {
+                minL := Min(minL, l), minT := Min(minT, t)
+                maxR := Max(maxR, r), maxB := Max(maxB, b)
+            }
+        }
+    }
+    if (found && maxR > minL && maxB > minT)
+        return { x: minL, y: minT, w: maxR - minL, h: maxB - minT }
+    vx := SysGet(76), vy := SysGet(77), vw := SysGet(78), vh := SysGet(79)
+    if (vw > 0 && vh > 0)
+        return { x: vx, y: vy, w: vw, h: vh }
+    return { x: 0, y: 0, w: A_ScreenWidth, h: A_ScreenHeight }
+}
+
+DisposeFrozenScreenSnapshot(&frozen) {
+    if !IsObject(frozen)
+        return
+    ; Dispose GDI+ bitmap BEFORE deleting the source HBITMAP so GDI+ never reads freed DIB memory.
+    if (frozen.HasProp("pBitmap") && frozen.pBitmap) {
+        try Gdip_DisposeImage(frozen.pBitmap)
+        frozen.pBitmap := 0
+    }
+    if (frozen.HasProp("hbm") && frozen.hbm) {
+        try DllCall("gdi32\DeleteObject", "Ptr", frozen.hbm, "Int")
+        frozen.hbm := 0
+    }
+    frozen := 0
+}
+
+CaptureVirtualScreenSnapshot() {
+    EnsurePerMonitorDpiAwareness()
+    bounds := GetVirtualScreenBounds()
+    if (bounds.w <= 0 || bounds.h <= 0)
+        return 0
+    chdc := 0, hbm := 0, pBits := 0, obm := 0, hhdc := 0, pBmp := 0
+    handedOff := false
+    try {
+        chdc := DllCall("gdi32\CreateCompatibleDC", "Ptr", 0, "Ptr")
+        if !chdc
+            return 0
+        hbm := CreateDIBSection(bounds.w, bounds.h, chdc, 32, &pBits)
+        if (!hbm || !pBits)
+            return 0
+        obm := DllCall("gdi32\SelectObject", "Ptr", chdc, "Ptr", hbm, "Ptr")
+        if (!obm || obm == -1) {
+            obm := 0
+            return 0
+        }
+        hhdc := DllCall("user32\GetDC", "Ptr", 0, "Ptr")
+        if !hhdc
+            return 0
+        bltOk := DllCall("gdi32\BitBlt", "Ptr", chdc, "Int", 0, "Int", 0, "Int", bounds.w, "Int", bounds.h,
+            "Ptr", hhdc, "Int", bounds.x, "Int", bounds.y, "UInt", 0x00CC0020, "Int")
+        if DllCall("user32\ReleaseDC", "Ptr", 0, "Ptr", hhdc, "Int")
+            hhdc := 0
+        selRes := DllCall("gdi32\SelectObject", "Ptr", chdc, "Ptr", obm, "Ptr")
+        if (selRes && selRes != -1)
+            obm := 0
+        if (!obm && DllCall("gdi32\DeleteDC", "Ptr", chdc, "Int"))
+            chdc := 0
+        if (!bltOk || obm != 0)
+            return 0
+        DllCall("gdi32\GdiFlush")
+        ; Standard bottom-up 32bpp DIB: scan0 points to top row (last row in memory) with negative stride.
+        stride := bounds.w * 4
+        scan0 := pBits + (bounds.h - 1) * stride
+        st := DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", bounds.w, "Int", bounds.h,
+            "Int", -stride, "Int", 0x22009, "Ptr", scan0, "Ptr*", &pBmp, "Int")
+        if (st != 0 || !pBmp)
+            return 0
+        handedOff := true
+        return { pBitmap: pBmp, hbm: hbm, x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h }
+    } finally {
+        if hhdc
+            try DllCall("user32\ReleaseDC", "Ptr", 0, "Ptr", hhdc, "Int")
+        if (chdc && obm) {
+            try {
+                selRetry := DllCall("gdi32\SelectObject", "Ptr", chdc, "Ptr", obm, "Ptr")
+                if (selRetry && selRetry != -1)
+                    obm := 0
+            }
+        }
+        if (chdc && !obm)
+            try DllCall("gdi32\DeleteDC", "Ptr", chdc, "Int")
+        if !handedOff {
+            if pBmp
+                try Gdip_DisposeImage(pBmp)
+            if (hbm && !obm)
+                try DllCall("gdi32\DeleteObject", "Ptr", hbm, "Int")
+        }
+    }
+}
+
+CropFrozenScreenBitmap(pFrozen, areaX, areaY, areaW, areaH, originX, originY) {
+    if (!pFrozen || areaW <= 0 || areaH <= 0)
+        return 0
+    bmpW := Gdip_GetImageWidth(pFrozen)
+    bmpH := Gdip_GetImageHeight(pFrozen)
+    if (bmpW <= 0 || bmpH <= 0)
+        return 0
+    left := Max(0, Min(bmpW, areaX - originX))
+    top := Max(0, Min(bmpH, areaY - originY))
+    right := Max(0, Min(bmpW, areaX + areaW - originX))
+    bottom := Max(0, Min(bmpH, areaY + areaH - originY))
+    cw := right - left
+    ch := bottom - top
+    if (cw <= 0 || ch <= 0)
+        return 0
+    ; Always copy into a newly owned GDI+ bitmap: Gdip_CloneBitmapArea on a Scan0-backed bitmap
+    ; can share the caller's DIB buffer for a full-bounds crop and crash once hbm is deleted.
+    pOut := 0, g := 0, handedOff := false
+    try {
+        pOut := Gdip_CreateBitmap(cw, ch, 0x22009)
+        if !pOut
+            return 0
+        g := Gdip_GraphicsFromImage(pOut)
+        if !g
+            return 0
+        Gdip_SetCompositingMode(g, 1) ; CompositingModeSourceCopy
+        Gdip_SetInterpolationMode(g, 5) ; InterpolationModeNearestNeighbor
+        DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", g, "Int", 4, "Int") ; PixelOffsetModeHalf
+        drawStatus := DllCall("gdiplus\GdipDrawImageRectRectI", "Ptr", g, "Ptr", pFrozen,
+            "Int", 0, "Int", 0, "Int", cw, "Int", ch,
+            "Int", left, "Int", top, "Int", cw, "Int", ch,
+            "Int", 2, "Ptr", 0, "Ptr", 0, "Ptr", 0, "Int") ; UnitPixel = 2
+        if (drawStatus != 0)
+            return 0
+        handedOff := true
+        return pOut
+    } finally {
+        if g
+            try Gdip_DeleteGraphics(g)
+        if (!handedOff && pOut)
+            try Gdip_DisposeImage(pOut)
+    }
+}
+
 SelectArea(waitForPress := false) {
-    global CAPTURE_CANCELLED
+    global CAPTURE_CANCELLED, CAPTURE_RELEASE, FREEZE_ON_CAPTURE
     EnsurePerMonitorDpiAwareness()
     CoordMode("Mouse", "Screen")
     CatchGui := 0
+    FreezeGui := 0
     SelGui := 0
+    frozen := 0
     escCancelled := false
     sizeTipShown := false
     MX := 0
@@ -1085,14 +1354,13 @@ SelectArea(waitForPress := false) {
     MYend := 0
 
     try {
+        DisarmCaptureReleaseTracking()
         if (waitForPress) {
-            vx := SysGet(76), vy := SysGet(77), vw := SysGet(78), vh := SysGet(79)
-            if (vw <= 0 || vh <= 0)
-                vx := 0, vy := 0, vw := A_ScreenWidth, vh := A_ScreenHeight
+            bounds := GetVirtualScreenBounds()
             CatchGui := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale")
             CatchGui.BackColor := "000000"
             WinSetTransparent(1, CatchGui.Hwnd)
-            CatchGui.Show("x" vx " y" vy " w" vw " h" vh " NA")
+            CatchGui.Show("x" bounds.x " y" bounds.y " w" bounds.w " h" bounds.h " NA")
 
             ToolTip(UIText("capture_drag_prompt"))
             waitStart := DllCall("GetTickCount64", "Int64")
@@ -1100,11 +1368,11 @@ SelectArea(waitForPress := false) {
             loop {
                 if (CAPTURE_CANCELLED || GetKeyState("Esc", "P")) {
                     escCancelled := true
-                    return { X: 0, Y: 0, W: 0, H: 0, reason: "esc" }
+                    return { X: 0, Y: 0, W: 0, H: 0, reason: "esc", pBitmap: 0 }
                 }
                 if GetKeyState("RButton", "P") {
                     KeyWait("RButton", "T2")
-                    return { X: 0, Y: 0, W: 0, H: 0, reason: "esc" }
+                    return { X: 0, Y: 0, W: 0, H: 0, reason: "esc", pBitmap: 0 }
                 }
                 if GetKeyState("LButton", "P") {
                     pressed := true
@@ -1114,18 +1382,72 @@ SelectArea(waitForPress := false) {
                     break
                 Sleep(10)
             }
+            if !pressed {
+                ToolTip()
+                return { X: 0, Y: 0, W: 0, H: 0, reason: "timeout", pBitmap: 0 }
+            }
+            MouseGetPos(&MX, &MY)
+            ArmCaptureReleaseTracking()
             ToolTip()
-            if !pressed
-                return { X: 0, Y: 0, W: 0, H: 0, reason: "timeout" }
+            if FREEZE_ON_CAPTURE {
+                if IsObject(CatchGui) {
+                    try CatchGui.Destroy()
+                    CatchGui := 0
+                }
+                try DllCall("dwmapi\DwmFlush")
+                Sleep(16)
+            }
         } else if (CAPTURE_CANCELLED || GetKeyState("Esc", "P")) {
             escCancelled := true
-            return { X: 0, Y: 0, W: 0, H: 0, reason: "esc" }
+            return { X: 0, Y: 0, W: 0, H: 0, reason: "esc", pBitmap: 0 }
         } else if !GetKeyState("LButton", "P") {
-            return { X: 0, Y: 0, W: 0, H: 0, reason: "not_pressed" }
+            return { X: 0, Y: 0, W: 0, H: 0, reason: "not_pressed", pBitmap: 0 }
+        } else {
+            MouseGetPos(&MX, &MY)
+            ArmCaptureReleaseTracking()
         }
 
-        MouseGetPos(&MX, &MY)
-        SelGui := Gui("+AlwaysOnTop -Caption +Border +ToolWindow +E0x20 -DPIScale")
+        if FREEZE_ON_CAPTURE {
+            try frozen := CaptureVirtualScreenSnapshot()
+            catch
+                frozen := 0
+            Sleep(-1) ; pump any queued WH_MOUSE_LL WM_LBUTTONUP that arrived during BitBlt
+            if (IsObject(frozen) && !(CAPTURE_CANCELLED || GetKeyState("Esc", "P") || CAPTURE_RELEASE.recorded || !GetKeyState("LButton", "P"))) {
+                try {
+                    FreezeGui := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale")
+                    FreezeGui.MarginX := 0
+                    FreezeGui.MarginY := 0
+                    FreezeGui.Add("Picture", "x0 y0 w" frozen.w " h" frozen.h, "HBITMAP:*" frozen.hbm)
+                    Sleep(-1) ; pump any WM_LBUTTONUP / Esc that arrived during Add("Picture")
+                    if (CAPTURE_CANCELLED || GetKeyState("Esc", "P") || CAPTURE_RELEASE.recorded || !GetKeyState("LButton", "P")) {
+                        try FreezeGui.Destroy()
+                        FreezeGui := 0
+                    } else {
+                        FreezeGui.Show("x" frozen.x " y" frozen.y " w" frozen.w " h" frozen.h " NA")
+                        WinGetPos(&ax, &ay, &aw, &ah, "ahk_id " FreezeGui.Hwnd)
+                        if (ax != frozen.x || ay != frozen.y || aw != frozen.w || ah != frozen.h) {
+                            WinMove(frozen.x, frozen.y, frozen.w, frozen.h, "ahk_id " FreezeGui.Hwnd)
+                            WinGetPos(&ax, &ay, &aw, &ah, "ahk_id " FreezeGui.Hwnd)
+                            if (ax != frozen.x || ay != frozen.y || aw != frozen.w || ah != frozen.h)
+                                throw Error("FreezeGui bounds mismatch")
+                        }
+                    }
+                } catch {
+                    if IsObject(FreezeGui) {
+                        try FreezeGui.Destroy()
+                        FreezeGui := 0
+                    }
+                    DisposeFrozenScreenSnapshot(&frozen)
+                }
+            }
+            if (CAPTURE_CANCELLED || GetKeyState("Esc", "P")) {
+                escCancelled := true
+                return { X: 0, Y: 0, W: 0, H: 0, reason: "esc", pBitmap: 0 }
+            }
+        }
+
+        selOpts := "+AlwaysOnTop -Caption +Border +ToolWindow +E0x20 -DPIScale" . (IsObject(FreezeGui) ? " +Owner" FreezeGui.Hwnd : "")
+        SelGui := Gui(selOpts)
         WinSetTransparent(80, SelGui.Hwnd)
         SelGui.BackColor := "Yellow"
 
@@ -1134,14 +1456,14 @@ SelectArea(waitForPress := false) {
         loop {
             if (CAPTURE_CANCELLED || GetKeyState("Esc", "P")) {
                 escCancelled := true
-                return { X: 0, Y: 0, W: 0, H: 0, reason: "esc" }
+                return { X: 0, Y: 0, W: 0, H: 0, reason: "esc", pBitmap: 0 }
             }
-            if !GetKeyState("LButton", "P")
+            if (CAPTURE_RELEASE.recorded || !GetKeyState("LButton", "P"))
                 break
             Sleep(10)
             if (CAPTURE_CANCELLED || GetKeyState("Esc", "P")) {
                 escCancelled := true
-                return { X: 0, Y: 0, W: 0, H: 0, reason: "esc" }
+                return { X: 0, Y: 0, W: 0, H: 0, reason: "esc", pBitmap: 0 }
             }
             MouseGetPos(&MXend, &MYend)
             selW := Abs(MX - MXend)
@@ -1164,26 +1486,40 @@ SelectArea(waitForPress := false) {
             }
         }
 
+        if !CAPTURE_RELEASE.recorded
+            Sleep(-1)
+
         if (CAPTURE_CANCELLED || GetKeyState("Esc", "P")) {
             escCancelled := true
-            return { X: 0, Y: 0, W: 0, H: 0, reason: "esc" }
+            return { X: 0, Y: 0, W: 0, H: 0, reason: "esc", pBitmap: 0 }
         }
 
-        MouseGetPos(&MXend, &MYend)
+        if CAPTURE_RELEASE.recorded {
+            MXend := CAPTURE_RELEASE.x
+            MYend := CAPTURE_RELEASE.y
+        } else {
+            MouseGetPos(&MXend, &MYend)
+        }
         X := (MX < MXend) ? MX : MXend
         Y := (MY < MYend) ? MY : MYend
         W := Abs(MX - MXend)
         H := Abs(MY - MYend)
-        return { X: X, Y: Y, W: W, H: H, reason: (W >= 10 && H >= 10) ? "ok" : "too_small" }
+        isOk := (W >= 10 && H >= 10)
+        croppedBmp := (isOk && IsObject(frozen) && frozen.pBitmap) ? CropFrozenScreenBitmap(frozen.pBitmap, X, Y, W, H, frozen.x, frozen.y) : 0
+        return { X: X, Y: Y, W: W, H: H, reason: isOk ? "ok" : "too_small", pBitmap: croppedBmp }
     } finally {
+        DisarmCaptureReleaseTracking()
         if waitForPress
             ToolTip()
         if sizeTipShown
             ToolTip(, , , 2)
         if IsObject(SelGui)
             try SelGui.Destroy()
+        if IsObject(FreezeGui)
+            try FreezeGui.Destroy()
         if IsObject(CatchGui)
             try CatchGui.Destroy()
+        DisposeFrozenScreenSnapshot(&frozen)
         ; Keep CAPTURE_IN_PROGRESS active until physical Esc is released so held Esc key-repeat
         ; does not close existing floating clip windows via SCW_CloseWin().
         if escCancelled {
@@ -1254,6 +1590,7 @@ CreateClipWin(pBitmap, x, y) {
     ClipGui.Show("x" (x - b) " y" (y - b) " w" (W + b * 2) " h" (H + b * 2) " NA"
     )
 
+    ClipGui.OnEvent("Close", (*) => CloseClipWin(ClipGui))
     hwnd := ClipGui.Hwnd
     ClipWins[hwnd] := { pBitmap: pBitmap, w: W, h: H, scalePct: 100, opacityPct: 100, borderW: b, gui: ClipGui,
         IsMinimized: false, id: assignedId, NumText: NumText, NumBg: NumBg, closeBtn: CloseBtn, picCtrl: Pic,
@@ -1261,10 +1598,7 @@ CreateClipWin(pBitmap, x, y) {
         orgX: x - b, orgY: y - b }
 
     ; Mouse message handlers (WM_LBUTTONDOWN/DBLCLK/RBUTTONDOWN) are registered once at startup.
-
-    ClipGui.OnEvent("Close", (*) => CloseClipWin(ClipGui))
-
-    UpdateTrayTip()
+    try UpdateTrayTip()
     return hwnd
 }
 
@@ -1577,7 +1911,11 @@ GetMonitorWorkAreaForWindow(hwnd) {
 }
 
 ShowClipToolbarFor(hwnd) {
-    global CLI_MODE, CLIP_TOOLBAR_ENABLED, CLIP_TOOLBAR_TARGET_HWND, ClipWins, ANNOTATION_TARGET_HWND
+    global CLI_MODE, CLIP_TOOLBAR_ENABLED, CLIP_TOOLBAR_TARGET_HWND, CLIP_TOOLBAR_DEFER_HWND, ClipWins, ANNOTATION_TARGET_HWND
+    if (CLIP_TOOLBAR_DEFER_HWND == hwnd) {
+        CLIP_TOOLBAR_DEFER_HWND := 0
+        SetTimer(ShowDeferredClipToolbar, 0)
+    }
     if (CLI_MODE != "" || !CLIP_TOOLBAR_ENABLED || !hwnd || !ClipWins.Has(hwnd)) {
         HideClipToolbar()
         return
@@ -1614,8 +1952,10 @@ ShowClipToolbarFor(hwnd) {
 }
 
 HideClipToolbar() {
-    global CLIP_TOOLBAR_GUI, CLIP_TOOLBAR_TARGET_HWND, ANNOTATION_STICKY
+    global CLIP_TOOLBAR_GUI, CLIP_TOOLBAR_TARGET_HWND, CLIP_TOOLBAR_DEFER_HWND, ANNOTATION_STICKY
     HideClipToolbarHoverTip()
+    CLIP_TOOLBAR_DEFER_HWND := 0
+    SetTimer(ShowDeferredClipToolbar, 0)
     CLIP_TOOLBAR_TARGET_HWND := 0
     if ANNOTATION_STICKY
         ClearAnnotationMode()
@@ -1652,26 +1992,75 @@ ToggleClipToolbar(forceState := -1) {
     return saved
 }
 
+ShowDeferredClipToolbar() {
+    global CLIP_TOOLBAR_DEFER_HWND, CLIP_SIZEMOVE_HWND, ClipWins
+    hwnd := CLIP_TOOLBAR_DEFER_HWND
+    CLIP_TOOLBAR_DEFER_HWND := 0
+    if (!hwnd || !ClipWins.Has(hwnd) || CLIP_SIZEMOVE_HWND == hwnd)
+        return
+    if WinActive("ahk_id " hwnd)
+        ShowClipToolbarFor(hwnd)
+}
+
 WM_ACTIVATE(wParam, lParam, msg, hwnd) {
-    global ClipWins, CLIP_TOOLBAR_HWND, CLIP_TOOLBAR_TARGET_HWND, ANNOTATION_MODAL_OWNER_HWND
+    global ClipWins, CLIP_TOOLBAR_HWND, CLIP_TOOLBAR_TARGET_HWND, CLIP_TOOLBAR_ENABLED, CLIP_TOOLBAR_DEFER_HWND, CLIP_SIZEMOVE_HWND, ANNOTATION_MODAL_OWNER_HWND
     if !ClipWins.Has(hwnd)
         return
     activeState := wParam & 0xFFFF
     if (activeState > 0) {
-        ShowClipToolbarFor(hwnd)
-    } else if (CLIP_TOOLBAR_TARGET_HWND == hwnd) {
-        otherHwnd := lParam
-        ; Keep toolbar/sticky mode only when focus moves from this clip to its own modal InputBox (GW_OWNER = 4).
-        isOwnedModal := (ANNOTATION_MODAL_OWNER_HWND == hwnd && otherHwnd != 0
-            && DllCall("User32\GetWindow", "Ptr", otherHwnd, "UInt", 4, "Ptr") == hwnd)
-        if (!isOwnedModal && !ClipWins.Has(otherHwnd) && otherHwnd != CLIP_TOOLBAR_HWND)
-            HideClipToolbar()
+        ; WA_CLICKACTIVE (2): defer toolbar show briefly so WM_LBUTTONDOWN -> drag starts with zero delay.
+        if (activeState == 2 && CLIP_TOOLBAR_ENABLED) {
+            CLIP_TOOLBAR_DEFER_HWND := hwnd
+            SetTimer(ShowDeferredClipToolbar, -15)
+        } else {
+            CLIP_TOOLBAR_DEFER_HWND := 0
+            SetTimer(ShowDeferredClipToolbar, 0)
+            ShowClipToolbarFor(hwnd)
+        }
+    } else {
+        ResetClipLastClickState(hwnd)
+        if (CLIP_SIZEMOVE_HWND == hwnd)
+            CLIP_SIZEMOVE_HWND := 0
+        if (CLIP_TOOLBAR_DEFER_HWND == hwnd) {
+            CLIP_TOOLBAR_DEFER_HWND := 0
+            SetTimer(ShowDeferredClipToolbar, 0)
+        }
+        if (CLIP_TOOLBAR_TARGET_HWND == hwnd) {
+            otherHwnd := lParam
+            ; Keep toolbar/sticky mode only when focus moves from this clip to its own modal InputBox (GW_OWNER = 4).
+            isOwnedModal := (ANNOTATION_MODAL_OWNER_HWND == hwnd && otherHwnd != 0
+                && DllCall("User32\GetWindow", "Ptr", otherHwnd, "UInt", 4, "Ptr") == hwnd)
+            if (!isOwnedModal && !ClipWins.Has(otherHwnd) && otherHwnd != CLIP_TOOLBAR_HWND)
+                HideClipToolbar()
+        }
+    }
+}
+
+WM_ENTERSIZEMOVE(wParam, lParam, msg, hwnd) {
+    global ClipWins, CLIP_SIZEMOVE_HWND, CLIP_TOOLBAR_DEFER_HWND
+    if !ClipWins.Has(hwnd)
+        return
+    CLIP_SIZEMOVE_HWND := hwnd
+    if (CLIP_TOOLBAR_DEFER_HWND == hwnd) {
+        CLIP_TOOLBAR_DEFER_HWND := 0
+        SetTimer(ShowDeferredClipToolbar, 0)
     }
 }
 
 WM_EXITSIZEMOVE(wParam, lParam, msg, hwnd) {
-    global ClipWins, CLIP_TOOLBAR_TARGET_HWND
-    if (ClipWins.Has(hwnd) && CLIP_TOOLBAR_TARGET_HWND == hwnd)
+    global ClipWins, CLIP_TOOLBAR_TARGET_HWND, CLIP_SIZEMOVE_HWND, CLIP_LAST_CLICK
+    if !ClipWins.Has(hwnd)
+        return
+    if (CLIP_SIZEMOVE_HWND == hwnd)
+        CLIP_SIZEMOVE_HWND := 0
+    if (CLIP_LAST_CLICK.hwnd == hwnd) {
+        try {
+            WinGetPos(&curX, &curY, , , "ahk_id " hwnd)
+            if (curX != CLIP_LAST_CLICK.winX || curY != CLIP_LAST_CLICK.winY)
+                ResetClipLastClickState(hwnd)
+        }
+    }
+    if (CLIP_TOOLBAR_TARGET_HWND == hwnd || WinActive("ahk_id " hwnd))
         ShowClipToolbarFor(hwnd)
 }
 
@@ -1751,7 +2140,7 @@ RestoreClipWin(hwnd, winInfo) {
 }
 
 CloseClipWin(guiObj) {
-    global CLIP_TOOLBAR_TARGET_HWND, ANNOTATION_TARGET_HWND
+    global CLIP_TOOLBAR_TARGET_HWND, CLIP_TOOLBAR_DEFER_HWND, CLIP_SIZEMOVE_HWND, ANNOTATION_TARGET_HWND
     prevCritical := Critical("On")
     winInfo := 0
     hwnd := 0
@@ -1766,6 +2155,15 @@ CloseClipWin(guiObj) {
         Critical(prevCritical)
     }
 
+    if hwnd {
+        ResetClipLastClickState(hwnd)
+        if (CLIP_SIZEMOVE_HWND == hwnd)
+            CLIP_SIZEMOVE_HWND := 0
+        if (CLIP_TOOLBAR_DEFER_HWND == hwnd) {
+            CLIP_TOOLBAR_DEFER_HWND := 0
+            SetTimer(ShowDeferredClipToolbar, 0)
+        }
+    }
     if (hwnd && ANNOTATION_TARGET_HWND == hwnd)
         ClearAnnotationMode()
     if (hwnd && CLIP_TOOLBAR_TARGET_HWND == hwnd)
@@ -1792,13 +2190,54 @@ UpdateTrayTip() {
     A_IconTip := APP_NAME . (cnt > 0 ? " (" cnt " clip" (cnt > 1 ? "s" : "") ")" : "")
 }
 
+ResetClipLastClickState(targetHwnd := 0) {
+    global CLIP_LAST_CLICK
+    if (targetHwnd == 0 || CLIP_LAST_CLICK.hwnd == targetHwnd)
+        CLIP_LAST_CLICK := { hwnd: 0, tick: 0, mouseX: 0, mouseY: 0, winX: 0, winY: 0 }
+}
+
+IsClipDoubleClickCandidate(msg, hwnd, nowTick, mouseX, mouseY, winX, winY, lastClick, dblClickMs, dblClickW, dblClickH) {
+    if (msg != 0x0201 && msg != 0x0203)
+        return false
+    if (!IsObject(lastClick) || lastClick.hwnd != hwnd || lastClick.tick <= 0)
+        return false
+    elapsed := nowTick - lastClick.tick
+    if (elapsed < 0 || elapsed > dblClickMs)
+        return false
+    if (winX != lastClick.winX || winY != lastClick.winY)
+        return false
+    maxDx := Max(2, dblClickW // 2)
+    maxDy := Max(2, dblClickH // 2)
+    return Abs(mouseX - lastClick.mouseX) <= maxDx && Abs(mouseY - lastClick.mouseY) <= maxDy
+}
+
+; Disambiguates a double-click candidate on button-down so dragging never triggers accidental minimize:
+; switches to "drag" as soon as the cursor moves past OS drag thresholds while LButton is held,
+; confirms "click" only when released in place within dblClickMs, or "cancel" on window close / Esc (closes clip) / RButton / long hold.
+WaitForClipDoubleClickOrDrag(hwnd, startX, startY, dragX, dragY, maxHoldMs := 500) {
+    global ClipWins
+    downTick := DllCall("GetTickCount64", "Int64")
+    prevCoord := CoordMode("Mouse", "Screen")
+    try {
+        while GetKeyState("LButton") {
+            if (!ClipWins.Has(hwnd) || !WinExist("ahk_id " hwnd)
+                || GetKeyState("Esc", "P") || GetKeyState("RButton"))
+                return "cancel"
+            MouseGetPos(&curX, &curY)
+            if (Abs(curX - startX) >= dragX || Abs(curY - startY) >= dragY)
+                return "drag"
+            Sleep(10)
+        }
+        return (DllCall("GetTickCount64", "Int64") - downTick <= maxHoldMs) ? "click" : "cancel"
+    } finally {
+        CoordMode("Mouse", prevCoord)
+    }
+}
+
 WM_LBUTTONDOWN(wParam, lParam, msg, hwnd) {
-    global ANNOTATION_MODE, ANNOTATION_TARGET_HWND, ANNOTATION_STICKY
+    global ANNOTATION_MODE, ANNOTATION_TARGET_HWND, ANNOTATION_STICKY, CLIP_LAST_CLICK
     if !ClipWins.Has(hwnd)
         return
-
-    static LastClickTime := 0
-    static LastClickHwnd := 0
 
     winInfo := ClipWins[hwnd]
 
@@ -1818,9 +2257,12 @@ WM_LBUTTONDOWN(wParam, lParam, msg, hwnd) {
     }
 
     clickPlan := ResolveClipClickAction(hasAnyModifier, modMode, ANNOTATION_MODE, ANNOTATION_TARGET_HWND, hwnd, ANNOTATION_STICKY)
-    if (clickPlan.action == "noop")
+    if (clickPlan.action == "noop") {
+        ResetClipLastClickState(hwnd)
         return
+    }
     if (clickPlan.action == "annotate") {
+        ResetClipLastClickState(hwnd)
         if clickPlan.consumeMode {
             ANNOTATION_MODE := ""
             ANNOTATION_TARGET_HWND := 0
@@ -1832,22 +2274,40 @@ WM_LBUTTONDOWN(wParam, lParam, msg, hwnd) {
         SCW_ApplyAnnotation(hwnd, clickPlan.mode, clickPlan.clearModeOnCancel)
         return
     }
-    isDoubleClick := (msg == 0x0203) || (hwnd == LastClickHwnd && A_TickCount - LastClickTime < DllCall(
-        "GetDoubleClickTime"))
 
-    ; Detect double-click.
-    if isDoubleClick {
-        LastClickTime := 0 ; Reset
+    EnsurePerMonitorDpiAwareness()
+    prevCoord := CoordMode("Mouse", "Screen")
+    try MouseGetPos(&clickX, &clickY)
+    finally CoordMode("Mouse", prevCoord)
 
-        if winInfo.IsMinimized
-            RestoreClipWin(hwnd, winInfo)
-        else
-            MinimizeClipWin(hwnd, winInfo)
+    curWinX := 0, curWinY := 0
+    try WinGetPos(&curWinX, &curWinY, , , "ahk_id " hwnd)
+    nowTick := DllCall("GetTickCount64", "Int64")
+    dblClickMs := DllCall("User32\GetDoubleClickTime", "UInt")
+    dblClickW := DllCall("User32\GetSystemMetrics", "Int", 36, "Int") ; SM_CXDOUBLECLK
+    dblClickH := DllCall("User32\GetSystemMetrics", "Int", 37, "Int") ; SM_CYDOUBLECLK
+
+    if IsClipDoubleClickCandidate(msg, hwnd, nowTick, clickX, clickY, curWinX, curWinY, CLIP_LAST_CLICK, dblClickMs, dblClickW, dblClickH) {
+        ResetClipLastClickState()
+        dragX := Max(2, DllCall("User32\GetSystemMetrics", "Int", 68, "Int")) ; SM_CXDRAG
+        dragY := Max(2, DllCall("User32\GetSystemMetrics", "Int", 69, "Int")) ; SM_CYDRAG
+        outcome := WaitForClipDoubleClickOrDrag(hwnd, clickX, clickY, dragX, dragY, dblClickMs)
+        if (outcome == "click") {
+            if ClipWins.Has(hwnd) {
+                winInfo := ClipWins[hwnd]
+                if winInfo.IsMinimized
+                    RestoreClipWin(hwnd, winInfo)
+                else
+                    MinimizeClipWin(hwnd, winInfo)
+            }
+            return
+        }
+        if (outcome == "drag" && ClipWins.Has(hwnd))
+            PostMessage 0xA1, 2, , , "ahk_id " hwnd
         return
     }
 
-    LastClickTime := A_TickCount
-    LastClickHwnd := hwnd
+    CLIP_LAST_CLICK := { hwnd: hwnd, tick: nowTick, mouseX: clickX, mouseY: clickY, winX: curWinX, winY: curWinY }
 
     ; Move window when clicking anywhere
     PostMessage 0xA1, 2, , , "ahk_id " hwnd

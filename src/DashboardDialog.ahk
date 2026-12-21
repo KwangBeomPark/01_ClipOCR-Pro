@@ -29,10 +29,10 @@ SyncClipToolbarCheckboxState(chk, &userEdited, runtimeVal) {
 
 SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, BorderWidthCombo, initialBorderColor,
     initialBorderWidth, OutputBorderColorCombo, OutputBorderWidthCombo, initialOutputBorderColor,
-    initialOutputBorderWidth, AutoClipboardChk, initialAutoClipboard, ClipToolbarChk, FontSizeEdit, HotkeyCombo,
-    LangCombo, LV_ImageLangs, SaveFolderEdit, saveFolderChosen, OcrEngineCombo, initialOcrEngine, OcrLanguagesEdit,
-    initialOcrLanguages, annotationCfg := "") {
-    global IMAGE_TRANSLATE_LANGS, REG_PATH, CLIP_TOOLBAR_ENABLED, CLIP_TOOLBAR_PREF_DIRTY
+    initialOutputBorderWidth, AutoClipboardChk, initialAutoClipboard, ClipToolbarChk, FreezeCaptureChk,
+    FontSizeEdit, HotkeyCombo, LangCombo, LV_ImageLangs, SaveFolderEdit, saveFolderChosen, OcrEngineCombo,
+    initialOcrEngine, OcrLanguagesEdit, initialOcrLanguages, annotationCfg := "") {
+    global IMAGE_TRANSLATE_LANGS, REG_PATH, CLIP_TOOLBAR_ENABLED, CLIP_TOOLBAR_PREF_DIRTY, FREEZE_ON_CAPTURE
     ; Returns the list of settings that could not be saved (empty means everything succeeded).
     problems := []
 
@@ -51,6 +51,11 @@ SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, Bor
     if ShouldSaveClipToolbarSetting(ClipToolbarChk.Value, CLIP_TOOLBAR_ENABLED, CLIP_TOOLBAR_PREF_DIRTY) {
         if !SetClipToolbarEnabled(ClipToolbarChk.Value)
             problems.Push("Mini toolbar / 하단 미니 툴바")
+    }
+
+    if (!!FreezeCaptureChk.Value != !!FREEZE_ON_CAPTURE) {
+        if !SetFreezeOnCapture(FreezeCaptureChk.Value)
+            problems.Push("Freeze screen on capture / 캡처 시 화면 정지")
     }
 
     selectedOcrEngine := GetOcrEngineByLabel(OcrEngineCombo.Text)
@@ -138,7 +143,7 @@ SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, Bor
 }
 
 ShowDashboardDialog(initialTab := 1) {
-    global APP_NAME, APP_VERSION, DashboardHwnd, CLIP_WIDTH, WINDOW_BORDER_WIDTH, WINDOW_BORDER_COLOR, OUTPUT_IMAGE_BORDER_COLOR, OUTPUT_IMAGE_BORDER_WIDTH, AUTO_CLIPBOARD, CLIP_TOOLBAR_ENABLED, DASHBOARD_TOOLBAR_SYNC_FN, SAVE_IMAGE_FORMAT, JPG_QUALITY, TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_HOTKEY, TEXT_TRANSLATE_FONT_SIZE, IMAGE_TRANSLATE_LANGS, OCR_ENGINE, OCR_LANGUAGES
+    global APP_NAME, APP_VERSION, DashboardHwnd, CLIP_WIDTH, WINDOW_BORDER_WIDTH, WINDOW_BORDER_COLOR, OUTPUT_IMAGE_BORDER_COLOR, OUTPUT_IMAGE_BORDER_WIDTH, AUTO_CLIPBOARD, CLIP_TOOLBAR_ENABLED, FREEZE_ON_CAPTURE, DASHBOARD_TOOLBAR_SYNC_FN, SAVE_IMAGE_FORMAT, JPG_QUALITY, TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_HOTKEY, TEXT_TRANSLATE_FONT_SIZE, IMAGE_TRANSLATE_LANGS, OCR_ENGINE, OCR_LANGUAGES
     global ANNOTATION_SYNC_COLOR, ANNOTATION_COMMON_COLOR, ANNOTATION_BOX_COLOR, ANNOTATION_ARROW_COLOR
     global ANNOTATION_NUMBER_BG_COLOR, ANNOTATION_TEXT_COLOR, ANNOTATION_BORDER_WIDTH
     global ANNOTATION_NUMBER_PIN_RADIUS, ANNOTATION_TEXT_FONT_SIZE, ANNOTATION_TEXT_BOLD
@@ -239,9 +244,13 @@ ShowDashboardDialog(initialTab := 1) {
     SyncOutputBorderColorState()
 
     initialAutoClipboard := AUTO_CLIPBOARD
-    AutoClipboardChk := DashGui.Add("CheckBox", "x180 y234 w580 h26 Background1E1E24 cCCCCCC" (AUTO_CLIPBOARD ? " Checked" : ""),
+    AutoClipboardChk := DashGui.Add("CheckBox", "x180 y234 w310 h26 Background1E1E24 cCCCCCC" (AUTO_CLIPBOARD ? " Checked" : ""),
         " Auto-copy new captures to clipboard")
     GenPanel.Push(AutoClipboardChk)
+
+    FreezeCaptureChk := DashGui.Add("CheckBox", "x500 y234 w260 h26 Background1E1E24 cCCCCCC" (FREEZE_ON_CAPTURE ? " Checked" : ""),
+        " Freeze screen on capture")
+    GenPanel.Push(FreezeCaptureChk)
 
     clipToolbarUserEdited := false
     ClipToolbarChk := DashGui.Add("CheckBox", "x180 y262 w580 h26 Background1E1E24 cCCCCCC" (CLIP_TOOLBAR_ENABLED ? " Checked" : ""),
@@ -725,8 +734,8 @@ ShowDashboardDialog(initialTab := 1) {
         problems := SaveDashboardSettings(StartupChk, WidthCombo, PresetCombo, BorderColorCombo, BorderWidthCombo,
             initialBorderColor, initialBorderWidth, OutputBorderColorCombo, OutputBorderWidthCombo,
             initialOutputBorderColor, initialOutputBorderWidth, AutoClipboardChk, initialAutoClipboard, ClipToolbarChk,
-            FontSizeEdit, HotkeyCombo, LangCombo, LV_ImageLangs, SaveFolderEdit, saveFolderChosen, OcrEngineCombo,
-            initialOcrEngine, OcrLanguagesEdit, initialOcrLanguages, editCfgToSave)
+            FreezeCaptureChk, FontSizeEdit, HotkeyCombo, LangCombo, LV_ImageLangs, SaveFolderEdit, saveFolderChosen,
+            OcrEngineCombo, initialOcrEngine, OcrLanguagesEdit, initialOcrLanguages, editCfgToSave)
         if (problems.Length == 0) {
             ShowTimedTooltip("✅ All settings saved.", 1500)
             DestroyDash()

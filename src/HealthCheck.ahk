@@ -61,6 +61,7 @@ RunHealthCheckSuite(errors) {
         && GetSettingSection("OutputImageBorderColor") == "Image"
         && GetSettingSection("OutputImageBorderWidth") == "Image"
         && GetSettingSection("ClipToolbarEnabled") == "General"
+        && GetSettingSection("FreezeCapture") == "General"
         && GetSettingSection("TranslateLang") == "Translation"
         && GetSettingSection("OcrEngine") == "OCR"
         && GetSettingSection("MigratedFromRegistry") == "System"
@@ -69,6 +70,11 @@ RunHealthCheckSuite(errors) {
         && NormalizeClipToolbarEnabled("invalid") && !NormalizeClipToolbarEnabled(0)
         && !NormalizeClipToolbarEnabled("0") && !NormalizeClipToolbarEnabled("false"),
         "clip toolbar enabled normalization")
+    Check(() => NormalizeFreezeOnCapture(1) && NormalizeFreezeOnCapture("true")
+        && NormalizeFreezeOnCapture("invalid") && !NormalizeFreezeOnCapture(0)
+        && !NormalizeFreezeOnCapture("0") && !NormalizeFreezeOnCapture("false"),
+        "freeze capture enabled normalization")
+    Check(() => CheckFreezeCaptureSupport(), "freeze capture bounds, negative-origin crop, and setting persistence")
     Check(() => CheckManualTextsCoverage(), "6-language manual documents toolbar, borders, and shortcuts")
     Check(() => IsTextTranslateHotkeySupported("#CapsLock") && IsTextTranslateHotkeySupported("^!CapsLock"),
         "translation hotkey validation")
@@ -250,7 +256,8 @@ CheckManualTextsCoverage() {
         txt := GetManualText(lang)
         hasRedo := (lang == "de") ? InStr(txt, "Strg + Y") : InStr(txt, "Ctrl + Y")
         if (!InStr(txt, "Copied / Saved Border") || !InStr(txt, "Floating Window Border")
-            || !InStr(txt, "(T)") || !InStr(txt, "Win + Shift") || !hasRedo)
+            || !InStr(txt, "(T)") || !InStr(txt, "Win + Shift") || !hasRedo
+            || !InStr(txt, "Freeze screen on capture"))
             return false
     }
     return true
@@ -360,8 +367,194 @@ CheckClipToolbarPersistence() {
     }
 }
 
+CheckFreezeCaptureSupport() {
+    global CONFIG_DIR, CONFIG_FILE, REG_PATH, FREEZE_ON_CAPTURE
+    bounds := GetVirtualScreenBounds()
+    if (bounds.w <= 0 || bounds.h <= 0)
+        return false
+
+    token := 0, pSrc := 0, gSrc := 0, bRed := 0, pCrop := 0, pClamp := 0, pOutside := 0
+    snap1 := 0, snap2 := 0, pLiveCrop := 0, pLiveFull := 0, hLiveFull := 0
+    try {
+        token := Gdip_Startup()
+        if !token
+            return false
+        pSrc := Gdip_CreateBitmap(60, 40)
+        gSrc := pSrc ? Gdip_GraphicsFromImage(pSrc) : 0
+        bRed := Gdip_BrushCreateSolid(0xFFFF0000)
+        if (!pSrc || !gSrc || !bRed)
+            return false
+        Gdip_GraphicsClear(gSrc, 0xFF112233)
+        Gdip_FillRectangle(gSrc, bRed, 10, 10, 20, 15)
+        Gdip_DeleteGraphics(gSrc), gSrc := 0
+
+        ; Simulate secondary monitor at negative origin (-1920, -1080).
+        pCrop := CropFrozenScreenBitmap(pSrc, -1910, -1070, 20, 15, -1920, -1080)
+        if !pCrop
+            return false
+        pixFmt := 0
+        DllCall("gdiplus\GdipGetImagePixelFormat", "UPtr", pCrop, "Int*", &pixFmt)
+        pix := Gdip_GetPixel(pCrop, 5, 5)
+        if (Gdip_GetImageWidth(pCrop) != 20 || Gdip_GetImageHeight(pCrop) != 15
+            || (pix & 0xFFFFFF) != 0xFF0000 || pixFmt != 0x22009)
+            return false
+
+        ; Out-of-bounds partial crop clamps cleanly; fully outside returns 0.
+        pClamp := CropFrozenScreenBitmap(pSrc, -1930, -1090, 20, 20, -1920, -1080)
+        if (!pClamp || Gdip_GetImageWidth(pClamp) != 10 || Gdip_GetImageHeight(pClamp) != 10)
+            return false
+        pOutside := CropFrozenScreenBitmap(pSrc, 500, 500, 20, 20, -1920, -1080)
+        if pOutside
+            return false
+
+        ; End-to-end CaptureVirtualScreenSnapshot (Scan0 DIB) -> crop -> dispose -> GDI handle check.
+        snap1 := CaptureVirtualScreenSnapshot()
+        if (!IsObject(snap1) || !snap1.pBitmap || !snap1.hbm || snap1.w != bounds.w || snap1.h != bounds.h)
+            return false
+        snapFmt := 0
+        DllCall("gdiplus\GdipGetImagePixelFormat", "UPtr", snap1.pBitmap, "Int*", &snapFmt)
+        if (snapFmt != 0x22009)
+            return false
+        fullW := snap1.w
+        fullH := snap1.h
+        cropW := Min(16, fullW)
+        cropH := Min(16, fullH)
+        pLiveCrop := CropFrozenScreenBitmap(snap1.pBitmap, snap1.x, snap1.y, cropW, cropH, snap1.x, snap1.y)
+        pLiveFull := CropFrozenScreenBitmap(snap1.pBitmap, snap1.x, snap1.y, fullW, fullH, snap1.x, snap1.y)
+        if (!pLiveCrop || !pLiveFull)
+            return false
+        DisposeFrozenScreenSnapshot(&snap1)
+        if (snap1 != 0)
+            return false
+        if (Gdip_GetImageWidth(pLiveCrop) != cropW || Gdip_GetImageHeight(pLiveCrop) != cropH)
+            return false
+        if (Gdip_GetImageWidth(pLiveFull) != fullW || Gdip_GetImageHeight(pLiveFull) != fullH)
+            return false
+        _ := Gdip_GetPixel(pLiveCrop, 0, 0) ; must stay readable after source pBitmap and HBITMAP are freed
+        _ := Gdip_GetPixel(pLiveFull, 0, 0) ; full-bounds crop must NOT alias freed DIB buffer (0xC0000005 regression)
+        _ := Gdip_GetPixel(pLiveFull, fullW - 1, fullH - 1)
+        hLiveFull := Gdip_CreateHBITMAPFromBitmap(pLiveFull)
+        if !hLiveFull
+            return false
+        DllCall("gdi32\DeleteObject", "Ptr", hLiveFull, "Int"), hLiveFull := 0
+        Gdip_DisposeImage(pLiveFull), pLiveFull := 0
+        Gdip_DisposeImage(pLiveCrop), pLiveCrop := 0
+
+        hProc := DllCall("kernel32\GetCurrentProcess", "Ptr")
+        gdiAfter1 := DllCall("user32\GetGuiResources", "Ptr", hProc, "UInt", 0, "UInt")
+        snap2 := CaptureVirtualScreenSnapshot()
+        if (!IsObject(snap2) || !snap2.pBitmap || !snap2.hbm)
+            return false
+        DisposeFrozenScreenSnapshot(&snap2)
+        DisposeFrozenScreenSnapshot(&snap2) ; idempotent second call
+        if (snap2 != 0)
+            return false
+        gdiAfter2 := DllCall("user32\GetGuiResources", "Ptr", hProc, "UInt", 0, "UInt")
+        if (gdiAfter2 != gdiAfter1)
+            return false
+    } finally {
+        if hLiveFull
+            try DllCall("gdi32\DeleteObject", "Ptr", hLiveFull, "Int")
+        if pLiveFull
+            try Gdip_DisposeImage(pLiveFull)
+        if pLiveCrop
+            try Gdip_DisposeImage(pLiveCrop)
+        DisposeFrozenScreenSnapshot(&snap2)
+        DisposeFrozenScreenSnapshot(&snap1)
+        if pOutside
+            try Gdip_DisposeImage(pOutside)
+        if pClamp
+            try Gdip_DisposeImage(pClamp)
+        if pCrop
+            try Gdip_DisposeImage(pCrop)
+        if bRed
+            try Gdip_DeleteBrush(bRed)
+        if gSrc
+            try Gdip_DeleteGraphics(gSrc)
+        if pSrc
+            try Gdip_DisposeImage(pSrc)
+        if token
+            try Gdip_Shutdown(token)
+    }
+
+    oldDir := CONFIG_DIR
+    oldFile := CONFIG_FILE
+    hasReg := IsSet(REG_PATH), oldReg := hasReg ? REG_PATH : ""
+    oldFreeze := FREEZE_ON_CAPTURE
+    fixtureDir := A_Temp "\clipocr-freeze-pref-" DllCall("GetCurrentProcessId") "-" A_TickCount
+    CONFIG_DIR := fixtureDir
+    CONFIG_FILE := CONFIG_DIR "\config.ini"
+    try {
+        REG_PATH := "HKCU\Software\ClipOCR-Health-Fixture-NoUserSettings"
+        FREEZE_ON_CAPTURE := true
+        if !SetFreezeOnCapture(false) || FREEZE_ON_CAPTURE
+            return false
+        if (!TryReadLocalSetting("FreezeCapture", &savedVal) || savedVal != "0")
+            return false
+        if !SetFreezeOnCapture(true) || !FREEZE_ON_CAPTURE
+            return false
+        if (!TryReadLocalSetting("FreezeCapture", &savedVal) || savedVal != "1")
+            return false
+
+        ; Scoped WH_MOUSE_LL release tracking: MSLLHOOKSTRUCT.pt parsing, filtering, and lifecycle.
+        global CAPTURE_RELEASE, CAPTURE_HOOK_HANDLE, CAPTURE_HOOK_CB
+        oldRel := CAPTURE_RELEASE
+        try {
+            if !DisarmCaptureReleaseTracking()
+                return false
+            if (CAPTURE_RELEASE.armed || CAPTURE_RELEASE.recorded || CAPTURE_HOOK_HANDLE != 0 || CAPTURE_HOOK_CB != 0)
+                return false
+            buf := Buffer(32, 0)
+            NumPut("Int", -1500, "Int", 420, buf)
+            CaptureReleaseMouseHookProc(0, 0x0202, buf.Ptr) ; unarmed call ignored
+            if CAPTURE_RELEASE.recorded
+                return false
+            if (!ArmCaptureReleaseTracking() || !CAPTURE_HOOK_HANDLE || !CAPTURE_HOOK_CB)
+                return false
+            CaptureReleaseMouseHookProc(0, 0x0200, buf.Ptr) ; WM_MOUSEMOVE ignored
+            if CAPTURE_RELEASE.recorded
+                return false
+            CaptureReleaseMouseHookProc(-1, 0x0202, buf.Ptr) ; nCode < 0 ignored
+            if CAPTURE_RELEASE.recorded
+                return false
+            DllCall(CAPTURE_HOOK_CB, "UInt", 0xFFFFFFFF, "UPtr", 0x0202, "Ptr", buf.Ptr, "Ptr") ; 32-bit zero-extended -1 via native thunk ignored
+            if CAPTURE_RELEASE.recorded
+                return false
+            DllCall(CAPTURE_HOOK_CB, "Int", 0, "UPtr", 0x0202, "Ptr", buf.Ptr, "Ptr") ; HC_ACTION + WM_LBUTTONUP via native thunk recorded
+            if (!CAPTURE_RELEASE.recorded || CAPTURE_RELEASE.x != -1500 || CAPTURE_RELEASE.y != 420)
+                return false
+            NumPut("Int", 999, "Int", 888, buf)
+            CaptureReleaseMouseHookProc(0, 0x0202, buf.Ptr) ; first release wins
+            if (CAPTURE_RELEASE.x != -1500 || CAPTURE_RELEASE.y != 420)
+                return false
+            if !DisarmCaptureReleaseTracking()
+                return false
+            if (CAPTURE_HOOK_HANDLE != 0 || CAPTURE_HOOK_CB != 0 || CAPTURE_RELEASE.armed)
+                return false
+            if !UninstallCaptureReleaseHook() ; idempotent second call
+                return false
+        } finally {
+            try DisarmCaptureReleaseTracking()
+            CAPTURE_RELEASE := oldRel
+        }
+        return true
+    } finally {
+        CONFIG_DIR := oldDir
+        CONFIG_FILE := oldFile
+        if hasReg
+            REG_PATH := oldReg
+        else
+            REG_PATH := unset
+        FREEZE_ON_CAPTURE := oldFreeze
+        try {
+            if DirExist(fixtureDir)
+                DirDelete(fixtureDir, true)
+        }
+    }
+}
+
 CheckSettingsSetterFailure() {
-    global CONFIG_DIR, CONFIG_FILE, REG_PATH, SAVE_FOLDER, SAVE_FOLDER_SOURCE, AUTO_CLIPBOARD, CLIP_TOOLBAR_ENABLED
+    global CONFIG_DIR, CONFIG_FILE, REG_PATH, SAVE_FOLDER, SAVE_FOLDER_SOURCE, AUTO_CLIPBOARD, CLIP_TOOLBAR_ENABLED, FREEZE_ON_CAPTURE
     global OCR_ENGINE, OCR_LANGUAGES, CLIP_WIDTH, JPG_QUALITY
     global WINDOW_BORDER_COLOR, WINDOW_BORDER_WIDTH, OUTPUT_IMAGE_BORDER_COLOR, OUTPUT_IMAGE_BORDER_WIDTH
     global SAVE_IMAGE_FORMAT, TEXT_TRANSLATE_LANG, TEXT_TRANSLATE_FONT_SIZE
@@ -372,6 +565,7 @@ CheckSettingsSetterFailure() {
     hasSaveSrc := IsSet(SAVE_FOLDER_SOURCE), oldSaveSrc := hasSaveSrc ? SAVE_FOLDER_SOURCE : ""
     hasAuto := IsSet(AUTO_CLIPBOARD), oldAuto := hasAuto ? AUTO_CLIPBOARD : true
     oldToolbarEnabled := CLIP_TOOLBAR_ENABLED
+    oldFreezeOnCapture := FREEZE_ON_CAPTURE
     hasOcrEng := IsSet(OCR_ENGINE), oldOcrEng := hasOcrEng ? OCR_ENGINE : "auto"
     hasOcrLangs := IsSet(OCR_LANGUAGES), oldOcrLangs := hasOcrLangs ? OCR_LANGUAGES : ""
     hasClipW := IsSet(CLIP_WIDTH), oldClipW := hasClipW ? CLIP_WIDTH : 1000
@@ -394,6 +588,7 @@ CheckSettingsSetterFailure() {
         SAVE_FOLDER_SOURCE := "local"
         AUTO_CLIPBOARD := true
         CLIP_TOOLBAR_ENABLED := true
+        FREEZE_ON_CAPTURE := true
         OCR_ENGINE := "auto"
         OCR_LANGUAGES := "en-US"
         CLIP_WIDTH := 1200
@@ -412,6 +607,8 @@ CheckSettingsSetterFailure() {
             throw Error("Clipboard state changed after failed persistence")
         if SetClipToolbarEnabled(false) || !CLIP_TOOLBAR_ENABLED
             throw Error("Clip toolbar state changed after failed persistence")
+        if SetFreezeOnCapture(false) || !FREEZE_ON_CAPTURE
+            throw Error("Freeze capture state changed after failed persistence")
         if SetOcrEngine("windows") || OCR_ENGINE != "auto"
             throw Error("OCR engine changed after failed persistence")
         if SetOcrLanguages("ko-KR") || OCR_LANGUAGES != "en-US"
@@ -457,6 +654,7 @@ CheckSettingsSetterFailure() {
         else
             AUTO_CLIPBOARD := unset
         CLIP_TOOLBAR_ENABLED := oldToolbarEnabled
+        FREEZE_ON_CAPTURE := oldFreezeOnCapture
         if hasOcrEng
             OCR_ENGINE := oldOcrEng
         else
@@ -1726,6 +1924,57 @@ CheckAnnotationTools() {
             HideClipToolbar()
             if (ANNOTATION_STICKY || ANNOTATION_MODE != "" || ANNOTATION_TARGET_HWND != 0)
                 return false
+            ; Double-click / drag lifecycle: WA_CLICKACTIVE defers toolbar show, WM_ENTERSIZEMOVE cancels deferral,
+            ; WM_EXITSIZEMOVE preserves click state when unmoved and resets when moved, WM_ACTIVATE(0) resets all.
+            global CLIP_LAST_CLICK, CLIP_TOOLBAR_DEFER_HWND, CLIP_SIZEMOVE_HWND, CLIP_TOOLBAR_ENABLED
+            oldLastClick := CLIP_LAST_CLICK
+            oldDeferHwnd := CLIP_TOOLBAR_DEFER_HWND
+            oldSizeMoveHwnd := CLIP_SIZEMOVE_HWND
+            oldToolbarEnabled := CLIP_TOOLBAR_ENABLED
+            try {
+                CLIP_TOOLBAR_ENABLED := true
+                CLIP_TOOLBAR_DEFER_HWND := 0
+                CLIP_SIZEMOVE_HWND := 0
+                ResetClipLastClickState()
+
+                WM_ACTIVATE(2, 0, 0x0006, clipHwnd)
+                if (CLIP_TOOLBAR_DEFER_HWND != clipHwnd)
+                    return false
+                WM_ENTERSIZEMOVE(0, 0, 0x0231, clipHwnd)
+                if (CLIP_TOOLBAR_DEFER_HWND != 0 || CLIP_SIZEMOVE_HWND != clipHwnd)
+                    return false
+                ; When mini toolbar is disabled, WA_CLICKACTIVE runs ShowClipToolbarFor immediately (no deferred timer).
+                CLIP_TOOLBAR_ENABLED := false
+                WM_ACTIVATE(2, 0, 0x0006, clipHwnd)
+                if (CLIP_TOOLBAR_DEFER_HWND != 0)
+                    return false
+                CLIP_TOOLBAR_ENABLED := true
+
+                WinGetPos(&liveWinX, &liveWinY, , , "ahk_id " clipHwnd)
+                CLIP_LAST_CLICK := { hwnd: clipHwnd, tick: 1000, mouseX: 100, mouseY: 100, winX: liveWinX, winY: liveWinY }
+                WM_EXITSIZEMOVE(0, 0, 0x0232, clipHwnd)
+                if (CLIP_SIZEMOVE_HWND != 0 || CLIP_LAST_CLICK.hwnd != clipHwnd)
+                    return false
+
+                CLIP_LAST_CLICK := { hwnd: clipHwnd, tick: 1000, mouseX: 100, mouseY: 100, winX: liveWinX - 20, winY: liveWinY }
+                WM_EXITSIZEMOVE(0, 0, 0x0232, clipHwnd)
+                if (CLIP_LAST_CLICK.hwnd != 0)
+                    return false
+
+                CLIP_TOOLBAR_DEFER_HWND := clipHwnd
+                CLIP_SIZEMOVE_HWND := clipHwnd
+                CLIP_LAST_CLICK := { hwnd: clipHwnd, tick: 1000, mouseX: 100, mouseY: 100, winX: liveWinX, winY: liveWinY }
+                WM_ACTIVATE(0, 0, 0x0006, clipHwnd)
+                if (CLIP_LAST_CLICK.hwnd != 0 || CLIP_SIZEMOVE_HWND != 0 || CLIP_TOOLBAR_DEFER_HWND != 0)
+                    return false
+            } finally {
+                SetTimer(ShowDeferredClipToolbar, 0)
+                CLIP_LAST_CLICK := oldLastClick
+                CLIP_TOOLBAR_DEFER_HWND := oldDeferHwnd
+                CLIP_SIZEMOVE_HWND := oldSizeMoveHwnd
+                CLIP_TOOLBAR_ENABLED := oldToolbarEnabled
+            }
+
             ; Closing a clip window clears any active annotation mode targeting that window.
             CLIP_TOOLBAR_TARGET_HWND := clipHwnd
             HandleClipToolbarAction("Number")
@@ -1814,6 +2063,21 @@ CheckAnnotationTools() {
                 ANNOTATION_DRAG_ACTIVE := oldDrag
                 ANNOTATION_DRAG_CANCELLED := oldDragCancel
             }
+
+            ; Double-click candidate rules: both 0x0201 and 0x0203 must match hwnd, time, unchanged window pos, and cursor tolerance.
+            baseClick := { hwnd: 555, tick: 1000, mouseX: 200, mouseY: 300, winX: 100, winY: 150 }
+            emptyClick := { hwnd: 0, tick: 0, mouseX: 0, mouseY: 0, winX: 0, winY: 0 }
+            if (!IsClipDoubleClickCandidate(0x0201, 555, 1300, 202, 298, 100, 150, baseClick, 500, 4, 4)
+                || !IsClipDoubleClickCandidate(0x0203, 555, 1300, 202, 298, 100, 150, baseClick, 500, 4, 4)
+                || IsClipDoubleClickCandidate(0x0203, 555, 9999, 999, 999, 0, 0, emptyClick, 500, 4, 4)
+                || IsClipDoubleClickCandidate(0x0203, 555, 1300, 200, 300, 105, 150, baseClick, 500, 4, 4)
+                || IsClipDoubleClickCandidate(0x0201, 555, 1300, 210, 300, 100, 150, baseClick, 500, 4, 4)
+                || IsClipDoubleClickCandidate(0x0201, 555, 1300, 200, 300, 105, 150, baseClick, 500, 4, 4)
+                || IsClipDoubleClickCandidate(0x0201, 555, 1501, 200, 300, 100, 150, baseClick, 500, 4, 4)
+                || IsClipDoubleClickCandidate(0x0201, 555, 999, 200, 300, 100, 150, baseClick, 500, 4, 4)
+                || IsClipDoubleClickCandidate(0x0201, 777, 1200, 200, 300, 100, 150, baseClick, 500, 4, 4)
+                || IsClipDoubleClickCandidate(0x0201, 555, 1200, 200, 300, 100, 150, { hwnd: 555, tick: 0, mouseX: 200, mouseY: 300, winX: 100, winY: 150 }, 500, 4, 4))
+                return false
             return true
         } finally {
             if (clipHwnd && ClipWins.Has(clipHwnd))
