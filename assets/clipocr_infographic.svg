@@ -74,7 +74,7 @@
     <text x="0" y="46" fill="#ffffff" font-size="22" font-weight="800" letter-spacing="-0.5">
       ClipOCR-Pro <tspan fill="#94a3b8" font-size="16" font-weight="500">(Office Screen Capture, OCR &amp; Translation Assistant)</tspan>
     </text>
-    <text x="750" y="38" fill="#64748b" font-size="12" font-weight="500" text-anchor="end">
+    <text x="1120" y="46" fill="#64748b" font-size="12" font-weight="500" text-anchor="end">
       Everyday Evidence Capture, On-Device Text Reading &amp; Multilingual Support
     </text>
   </g>
@@ -150,21 +150,21 @@
     <!-- Top Pre-Processing -->
     <g transform="translate(18, 85)">
       <rect width="394" height="66" rx="9" fill="#1e1b4b" fill-opacity="0.6" stroke="#6366f1" stroke-width="1.2"/>
-      <text x="16" y="26" fill="#a5b4fc" font-size="12.5" font-weight="700">⚡ Image Reading &amp; Contrast Optimizer</text>
-      <text x="16" y="44" fill="#cbd5e1" font-size="10.5">Grayscale Filtering • Contrast Enhancement • Clean Edge Detection</text>
-      <text x="16" y="57" fill="#818cf8" font-size="9.5">Improves OCR accuracy on low-contrast scanned receipts and ERP screens</text>
+      <text x="16" y="26" fill="#a5b4fc" font-size="12.5" font-weight="700">⚡ OCR Image Preparation</text>
+      <text x="16" y="44" fill="#cbd5e1" font-size="10.5">2× Upscaling of Small Captures • Uniform-Edge Padding</text>
+      <text x="16" y="57" fill="#818cf8" font-size="9.5">Helps Windows OCR and Tesseract read small text</text>
     </g>
 
     <!-- Dual Engine Cards -->
     <g transform="translate(18, 163)">
       <rect width="190" height="96" rx="9" fill="url(#subcard-grad)" stroke="#312e81" stroke-width="1"/>
       <rect x="12" y="12" width="22" height="22" rx="4" fill="#8b5cf6" fill-opacity="0.2"/>
-      <text x="23" y="27" fill="#c084fc" font-size="12" font-weight="700" text-anchor="middle">T</text>
-      <text x="42" y="24" fill="#f8fafc" font-size="12" font-weight="600">Tesseract OCR</text>
-      <text x="42" y="38" fill="#94a3b8" font-size="10">Deep Script Recognition</text>
-      <text x="12" y="58" fill="#cbd5e1" font-size="9.5">• EN, KO, PL, JA, ZH</text>
-      <text x="12" y="72" fill="#cbd5e1" font-size="9.5">• Recognizes small table text</text>
-      <text x="12" y="86" fill="#a78bfa" font-size="9">Local offline trained data</text>
+      <text x="23" y="27" fill="#c084fc" font-size="12" font-weight="700" text-anchor="middle">R</text>
+      <text x="42" y="24" fill="#f8fafc" font-size="12" font-weight="600">RapidOCR / Tesseract</text>
+      <text x="42" y="38" fill="#94a3b8" font-size="10">Optional Local Engines</text>
+      <text x="12" y="58" fill="#cbd5e1" font-size="9.5">• RapidOCR first for Korean</text>
+      <text x="12" y="72" fill="#cbd5e1" font-size="9.5">• Tesseract as portable fallback</text>
+      <text x="12" y="86" fill="#a78bfa" font-size="9">Installed separately, fully offline</text>
 
       <g transform="translate(204, 0)">
         <rect width="190" height="96" rx="9" fill="url(#subcard-grad)" stroke="#1e3a8a" stroke-width="1"/>
@@ -174,7 +174,7 @@
         <text x="42" y="38" fill="#94a3b8" font-size="10">Built-in Windows Engine</text>
         <text x="12" y="58" fill="#cbd5e1" font-size="9.5">• Fast system-level reader</text>
         <text x="12" y="72" fill="#cbd5e1" font-size="9.5">• Native Windows 10/11 support</text>
-        <text x="12" y="86" fill="#93c5fd" font-size="9">Zero extra installation needed</text>
+        <text x="12" y="86" fill="#93c5fd" font-size="9">Uses installed Windows languages</text>
       </g>
     </g>
 

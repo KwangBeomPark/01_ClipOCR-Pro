@@ -15,10 +15,12 @@ In routine administration, finance, and operations work, team members frequently
 ## Core Features
 
 - **📸 Screen Area Capture**: Capture any selected area with a hotkey and keep it as a floating always-on-top reference window.
+- **❄️ Freeze Screen on Capture**: The screen is paused as the drag starts, so moving content is captured as seen (on by default; switch it off in `Settings → General`).
 - **🖍️ Quick Annotation & Edit Tools**: Mark captured images with customizable outline boxes, highlights, anti-aliased arrows, numbered pins, text notes, and mosaic masking. Customize unified or per-tool colors, line width, pin radius, and text size/bold in `Settings → Edit Tools` with live preview.
+- **🧰 Mini Toolbar**: A toolbar below the active capture gives one-click OCR, seven drawing tools, undo/redo, and copy. Drawing tools stay active until clicked again or `Esc` is pressed; toggle the toolbar with `T`.
 - **🌐 Selected Text Translation**: Translate selected text using the configured translation workflow.
 - **🖼️ Image Translation Workflow**: Send captured images to Google Image Translation when needed for email attachments, scanned documents, and overseas evidence.
-- **🔤 Local OCR**: Extract text from a floating capture without uploading the image. Auto mode uses offline local RapidOCR PP-OCRv5 (when installed) for Korean, Windows OCR for Polish/English/other languages and fallback, optional portable Tesseract, and lets you switch OCR languages inside the result popup.
+- **🔤 Local OCR**: Extract text from a floating capture without uploading the image. Auto mode uses offline local RapidOCR PP-OCRv5 (when installed) for Korean, Windows OCR for Polish/English/other languages and fallback, optional portable Tesseract, and lets you switch OCR languages inside the result popup. `Win + Shift + Drag` extracts text directly without opening a floating window.
 - **📐 Image Resize & Copy**: Resize captured images to a configured width from 400 to 1600 px before pasting them into documents, emails, or reports.
 - **📧 Outlook Web Mail Estimate**: Estimate the attachment-free message size in MB from copied body data plus conservative subject, header, and encoding allowances.
 - **🖥️ Multi-Monitor Support**: Use capture and floating windows across multi-monitor office environments.
@@ -80,19 +82,23 @@ Release signing selects the code-signing certificate from the Windows certificat
 | Shortcut | Function |
 |---------|----------|
 | `Win + Drag` | Capture a screen area and keep it floating on top; automatic clipboard copy follows the General setting |
+| `Win + Shift + Drag` | Extract text from the selected area with local OCR, without opening a floating window |
 | `Win + CapsLock` | Translate selected text using the configured Google Translate workflow (always active; a hotkey chosen in Preferences is added alongside it, not substituted) |
 | `Ctrl + Win + 0` inside an Outlook web mail body | Show a conservative attachment-free body and subject/header estimate in MB |
 | Right-click on floating window | Open image translation, annotation, copy/save, and window management menu |
 | Right-click → `Extract Text (Local OCR)` | Extract text locally and open a copyable result window; no translation consent or external upload is involved |
+| `T` on floating window | Show or hide the mini toolbar (the choice is saved) |
+| `Ctrl + Wheel`, `Alt + Wheel` over floating window | Zoom 50–200%, adjust opacity 30–100% |
 | Double-click on floating window | Minimize or restore the floating image |
 | `Ctrl + C` on floating window | Copy the floating image |
 | `Ctrl + 0` on floating window | Save Original Size as the default and immediately copy the current image at its original dimensions |
 | `Ctrl + 1` through `Ctrl + 7` on floating window | Set width from 400 to 1600 px and immediately copy the current image |
 | `Ctrl + S` on floating window | Save a JPG or PNG to the configured folder using the current width, format, and quality settings |
 | Right-click → `Image Quality & Size` | Choose PNG or a JPG 90/80/70 preset and remember the last selection across restarts |
-| `Shift + Drag`, `Ctrl + Drag`, `Alt + Drag`, `Shift + Alt + Drag`, `Ctrl + Alt + Click`, `Shift + Ctrl + Click`, `Ctrl + Z` on floating window | Box outline, yellow highlight, green highlight, arrow, auto-incrementing number pin, text markup, undo (customize colors, line width, pin size, and text size in Settings → `Edit Tools`) |
+| `Shift + Drag`, `Ctrl + Drag`, `Alt + Drag`, `Shift + Alt + Drag`, `Ctrl + Alt + Click`, `Shift + Ctrl + Click`, `Ctrl + Z`, `Ctrl + Y` on floating window | Box outline, yellow highlight, green highlight, arrow, auto-incrementing number pin, text markup, undo, redo (customize colors, line width, pin size, and text size in Settings → `Edit Tools`) |
 | Right-click menu → Arrow / Number Pin / Mosaic | Draw a directional arrow, stamp auto-incrementing numbered pins, or pixelate an area to mask sensitive information |
-| `Ctrl + ↑`, `Ctrl + ↓`, `Ctrl + ←`, `Ctrl + Esc` on floating window | Minimize, restore original size, align left, close all |
+| `Esc` on floating window | Cancel the current drag or release the active drawing tool; when idle, close the current window |
+| `Ctrl + ↑`, `Ctrl + ↓`, `Ctrl + ←`, `Ctrl + Esc` on floating window | Minimize all, restore all, cascade all (each press moves to the next monitor), close all |
 
 ---
 
@@ -104,7 +110,7 @@ ClipOCR-Pro stores per-user configuration data in an INI file inside its `UserSe
 %LOCALAPPDATA%\Programs\ClipOCR\UserSetting\config.ini
 ```
 
-Current settings include clipboard image size, automatic clipboard copy, file-save preset, floating clip window border (color and thickness), `Edit Tools` annotation styles (unified/per-tool colors, line width, pin radius, text size and bold), save folder, translation options, local OCR engine/languages, UI language, and the one-time translation consent flag. Auto OCR defaults to `ko-KR,en-US`: when Korean is primary it tries local RapidOCR PP-OCRv5 → Windows OCR → portable Tesseract → remaining fallback languages; for other primary languages it tries Windows OCR → portable Tesseract → RapidOCR → remaining fallback languages. App-local settings always take precedence over managed Suite defaults.
+Current settings include clipboard image size, automatic clipboard copy, file-save preset, floating window border and separate copied/saved image border (color and thickness each), mini toolbar visibility, freeze screen on capture, `Edit Tools` annotation styles (unified/per-tool colors, line width, pin radius, text size and bold), save folder, translation options, local OCR engine/languages, UI language, and the one-time translation consent flag. Auto OCR defaults to `ko-KR,en-US`: when Korean is primary it tries local RapidOCR PP-OCRv5 → Windows OCR → portable Tesseract → remaining fallback languages; for other primary languages it tries Windows OCR → portable Tesseract → RapidOCR → remaining fallback languages. App-local settings always take precedence over managed Suite defaults.
 
 When an administrator enables the optional `PL_Suite\ClipOCR` integration, ClipOCR-Pro can read managed defaults for capture behavior and the explicit `Ctrl + S` save folder. Existing values under the app-owned path above always win, and the Suite registry is never written by the app. Translation consent remains app-local. Managed folders are never used to save captures automatically.
 
