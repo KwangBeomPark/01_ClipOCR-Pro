@@ -15,10 +15,12 @@ W codziennej pracy administracyjnej i finansowej pracownicy często tworzą zrzu
 ## Główne funkcje
 
 - **📸 Przechwytywanie obszaru ekranu**: Zaznacz dowolny obszar za pomocą skrótu klawiszowego i zachowaj go jako pływające okno referencyjne zawsze na wierzchu.
+- **❄️ Zatrzymanie ekranu podczas przechwytywania**: Ekran jest zatrzymywany w chwili rozpoczęcia przeciągania, dzięki czemu można uchwycić ruchome treści (domyślnie włączone; wyłączysz w `Ustawienia → General`).
 - **🖍️ Szybkie adnotacje i Edit Tools**: Dodawaj ramki, zakreślenia, wygładzone strzałki, numerowane znaczniki, notatki tekstowe oraz mozaikę (zamazywanie) dla danych wrażliwych. W `Ustawienia → Edit Tools` dostosujesz wspólny lub osobny kolor narzędzi, grubość linii, promień znaczników oraz rozmiar i pogrubienie tekstu z podglądem na żywo.
+- **🧰 Mini pasek narzędzi**: Pasek pod aktywnym zrzutem udostępnia jednym kliknięciem OCR, siedem narzędzi rysowania, cofanie/ponawianie i kopiowanie. Narzędzie pozostaje aktywne do ponownego kliknięcia lub naciśnięcia `Esc`; klawisz `T` pokazuje lub ukrywa pasek.
 - **🌐 Tłumaczenie zaznaczonego tekstu**: Błyskawicznie tłumacz zaznaczony tekst przy użyciu skonfigurowanego przepływu pracy Google Translate.
 - **🖼️ Tłumaczenie obrazów**: Wysyłaj zrzuty do Tłumacza Obrazów Google w przypadku zagranicznych faktur, skanów i załączników.
-- **🔤 Lokalne OCR**: Wyodrębniaj tekst bezpośrednio z pływającego zrzutu bez wysyłania obrazu na zewnątrz. Tryb automatyczny używa lokalnego RapidOCR PP-OCRv5 (gdy zainstalowany) dla języka koreańskiego, Windows OCR dla języka polskiego, angielskiego i innych oraz opcjonalnie przenośnego Tesseract, a w oknie wyników pozwala przełączyć język OCR.
+- **🔤 Lokalne OCR**: Wyodrębniaj tekst bezpośrednio z pływającego zrzutu bez wysyłania obrazu na zewnątrz. Tryb automatyczny używa lokalnego RapidOCR PP-OCRv5 (gdy zainstalowany) dla języka koreańskiego, Windows OCR dla języka polskiego, angielskiego i innych oraz opcjonalnie przenośnego Tesseract, a w oknie wyników pozwala przełączyć język OCR. `Win + Shift + przeciągnięcie` odczytuje tekst od razu, bez otwierania pływającego okna.
 - **📐 Zmiana rozmiaru i kopiowanie**: Dopasuj szerokość zrzutu (od 400 do 1600 px) przed wklejeniem do wiadomości e-mail lub raportu.
 - **📧 Szacowanie rozmiaru wiadomości Outlook Web**: Oszacuj rozmiar tworzonej wiadomości w MB bez załączników na podstawie zawartości schowka oraz nagłówków.
 - **🖥️ Obsługa wielu monitorów**: Pełne wsparcie dla konfiguracji wielomonitorowych w środowisku biurowym.
@@ -51,18 +53,22 @@ W codziennej pracy administracyjnej i finansowej pracownicy często tworzą zrzu
 | Skrót | Funkcja |
 | :--- | :--- |
 | `Win + Przeciągnięcie myszą` | Przechwycenie wybranego obszaru ekranu i wyświetlenie go w oknie na wierzchu |
+| `Win + Shift + Przeciągnięcie myszą` | Natychmiastowe lokalne OCR zaznaczonego obszaru bez otwierania pływającego okna |
 | `Win + CapsLock` | Tłumaczenie zaznaczonego tekstu (Google Translate) |
 | `Ctrl + Win + 0` w treści Outlook Web | Szacowanie rozmiaru wiadomości (MB) bez załączników |
 | Prawy przycisk myszy na pływającym oknie | Menu kontekstowe (tłumaczenie obrazu, adnotacje, kopiowanie, zapis, opcje) |
 | Prawy przycisk → `Extract Text (Local OCR)` | Lokalne wyodrębnienie tekstu i otwarcie okna wyników z możliwością kopiowania |
+| `T` na oknie | Pokaż / ukryj mini pasek narzędzi (wybór jest zapisywany) |
+| `Ctrl + kółko`, `Alt + kółko` nad oknem | Powiększenie 50–200%, krycie 30–100% |
 | Podwójne kliknięcie na oknie | Zminimalizuj / przywróć pływające okno |
 | `Ctrl + C` na oknie | Skopiuj obraz do schowka |
 | `Ctrl + 0` na oknie | Zapisz oryginalny rozmiar jako domyślny i skopiuj obraz |
 | `Ctrl + 1`–`Ctrl + 7` na oknie | Ustaw szerokość 400–1600 px i natychmiast skopiuj obraz |
 | `Ctrl + S` na oknie | Zapisz JPG lub PNG w wybranym folderze (domyślnie Pulpit) |
-| `Shift + Drag`, `Ctrl + Drag`, `Alt + Drag`, `Shift + Alt + Drag`, `Ctrl + Alt + Click`, `Shift + Ctrl + Click`, `Ctrl + Z` | Ramka, żółte zakreślenie, zielone zakreślenie, strzałka, znacznik numeru (1, 2, 3…), tekst, cofnięcie (style w `Ustawienia → Edit Tools`) |
+| `Shift + Drag`, `Ctrl + Drag`, `Alt + Drag`, `Shift + Alt + Drag`, `Ctrl + Alt + Click`, `Shift + Ctrl + Click`, `Ctrl + Z`, `Ctrl + Y` | Ramka, żółte zakreślenie, zielone zakreślenie, strzałka, znacznik numeru (1, 2, 3…), tekst, cofnięcie, ponowienie (style w `Ustawienia → Edit Tools`) |
 | Menu prawego przycisku → Arrow / Number Pin / Mosaic | Strzałka kierunkowa, automatycznie numerowany znacznik lub mozaika |
-| `Ctrl + ↑`, `Ctrl + ↓`, `Ctrl + ←`, `Ctrl + Esc` | Minimalizuj wszystkie, przywróć, wyrównaj kaskadowo, zamknij wszystkie |
+| `Esc` na oknie | Anuluj przeciąganie lub wyłącz aktywne narzędzie; w spoczynku zamknij bieżące okno |
+| `Ctrl + ↑`, `Ctrl + ↓`, `Ctrl + ←`, `Ctrl + Esc` | Minimalizuj wszystkie, przywróć wszystkie, ułóż kaskadowo (kolejne naciśnięcie: następny monitor), zamknij wszystkie |
 
 ---
 
@@ -74,7 +80,7 @@ Ustawienia użytkownika są zapisywane w pliku INI wewnątrz folderu `UserSettin
 %LOCALAPPDATA%\Programs\ClipOCR\UserSetting\config.ini
 ```
 
-Obejmują one m.in. szerokość obrazu, format/jakość zapisu, obramowanie okna, style `Edit Tools` (kolory, grubość linii, promień znaczników, rozmiar i pogrubienie tekstu), folder zapisu, język tłumaczenia oraz silnik/języki lokalnego OCR. Zakładka `About` sprawdza najnowsze wydanie GitHub: po kliknięciu `Download & Update` uruchomienia ze źródeł oraz wydania bez możliwego do zweryfikowania zasobu Setup/EXE (z metadanymi rozmiaru i SHA-256; najpierw sprawdzany jest Setup, a w razie braku metadanych samodzielny EXE) otwierają stronę wydania. W pozostałych przypadkach po potwierdzeniu aplikacja pobiera zasób i zawsze weryfikuje rozmiar oraz sumę SHA-256 (dla Setup porównuje wbudowaną wersję, jeśli można ją odczytać; dla samodzielnego EXE wymaga zgodnej wersji) — nieudana weryfikacja po pobraniu wyświetla błąd bez instalacji, a po sukcesie uruchamiany jest zweryfikowany instalator Setup (lub pomocnik aktualizacji dla samodzielnego EXE).
+Obejmują one m.in. szerokość obrazu, format/jakość zapisu, obramowanie okna i osobne obramowanie kopiowanego/zapisywanego obrazu, widoczność mini paska, zatrzymanie ekranu podczas przechwytywania, style `Edit Tools` (kolory, grubość linii, promień znaczników, rozmiar i pogrubienie tekstu), folder zapisu, język tłumaczenia oraz silnik/języki lokalnego OCR. Zakładka `About` sprawdza najnowsze wydanie GitHub: po kliknięciu `Download & Update` uruchomienia ze źródeł oraz wydania bez możliwego do zweryfikowania zasobu Setup/EXE (z metadanymi rozmiaru i SHA-256; najpierw sprawdzany jest Setup, a w razie braku metadanych samodzielny EXE) otwierają stronę wydania. W pozostałych przypadkach po potwierdzeniu aplikacja pobiera zasób i zawsze weryfikuje rozmiar oraz sumę SHA-256 (dla Setup porównuje wbudowaną wersję, jeśli można ją odczytać; dla samodzielnego EXE wymaga zgodnej wersji) — nieudana weryfikacja po pobraniu wyświetla błąd bez instalacji, a po sukcesie uruchamiany jest zweryfikowany instalator Setup (lub pomocnik aktualizacji dla samodzielnego EXE).
 
 ---
 
