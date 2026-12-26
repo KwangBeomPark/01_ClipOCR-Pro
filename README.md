@@ -12,6 +12,14 @@
 
 In routine administration, finance, and operations work, team members frequently take screenshots of ERP systems, banking confirmations, and scanned receipts to explain issues, compare figures, and prepare internal guides. ClipOCR-Pro allows team members to quickly capture screen areas, read text directly from images via on-device OCR without tedious manual retyping, and translate text across languages (English, Korean, Polish) to support smooth collaboration across multinational teams.
 
+## See It in Action
+
+<p align="center">
+  <img src="./assets/clipocr-demo.en.gif" width="926" alt="ClipOCR-Pro demo with subtitles: capturing and marking up the screen, arranging several captures, instant OCR, image translation, and text translation">
+</p>
+
+*About one minute, recorded with a sample invoice; waiting times are sped up. OCR runs on your PC; an image or text goes to Google only when you run a translation. If your browser asks for clipboard access on Google Translate, allow it so the image can be pasted automatically.*
+
 ## Core Features
 
 - **📸 Screen Area Capture**: Capture any selected area with a hotkey and keep it as a floating always-on-top reference window.

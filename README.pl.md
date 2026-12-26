@@ -12,6 +12,14 @@
 
 W codziennej pracy administracyjnej i finansowej pracownicy często tworzą zrzuty ekranów ERP, potwierdzeń bankowych i faktur, aby wyjaśniać wątpliwości, porównywać kwoty lub przygotowywać instrukcje. Program pozwala szybko zaznaczyć obszar, odczytać tekst z obrazu (OCR) bez konieczności ręcznego przepisywania oraz przetłumaczyć treść (polski, angielski, koreański), ułatwiając codzienną pracę zespołową.
 
+## Zobacz, jak to działa
+
+<p align="center">
+  <img src="./assets/clipocr-demo.en.gif" width="926" alt="Demo ClipOCR-Pro z angielskimi napisami: zrzut ekranu i oznaczenia, układanie kilku zrzutów, szybki OCR, tłumaczenie obrazu i tekstu">
+</p>
+
+*Około minuty, nagranie na przykładowej fakturze, z napisami po angielsku; czas oczekiwania przyspieszono. OCR działa na Twoim komputerze; obraz lub tekst trafia do Google tylko wtedy, gdy uruchomisz tłumaczenie. Jeśli przeglądarka zapyta o dostęp do schowka w Tłumaczu Google, zezwól na niego, aby obraz wkleił się automatycznie.*
+
 ## Główne funkcje
 
 - **📸 Przechwytywanie obszaru ekranu**: Zaznacz dowolny obszar za pomocą skrótu klawiszowego i zachowaj go jako pływające okno referencyjne zawsze na wierzchu.
