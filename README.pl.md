@@ -2,6 +2,8 @@
 
 # 📸 ClipOCR-Pro: Przechwytywanie ekranu, wielojęzyczny OCR i asystent tłumaczeń
 
+**[📘 Instrukcja na jednej stronie](#instrukcja-na-jednej-stronie)** · **[🎬 Pokaz (1 minuta)](#zobacz-jak-to-działa)** · **[⬇️ Pobierz instrukcję (PPT)](./docs/manual/ClipOCR-Pro_Manual.pl.pptx?raw=true)**
+
 <p align="center">
   <img src="./assets/clipocr_infographic.svg" width="950" alt="ClipOCR-Pro - Architektura techniczna i kluczowa wydajność">
 </p>
@@ -11,6 +13,14 @@
 **ClipOCR-Pro** to poręczne narzędzie wspierające codzienne operacje biurowe, przeznaczone dla zespołów zajmujących się weryfikacją dokumentów, uzgadnianiem danych oraz współpracą międzynarodową.
 
 W codziennej pracy administracyjnej i finansowej pracownicy często tworzą zrzuty ekranów ERP, potwierdzeń bankowych i faktur, aby wyjaśniać wątpliwości, porównywać kwoty lub przygotowywać instrukcje. Program pozwala szybko zaznaczyć obszar, odczytać tekst z obrazu (OCR) bez konieczności ręcznego przepisywania oraz przetłumaczyć treść (polski, angielski, koreański), ułatwiając codzienną pracę zespołową.
+
+## Instrukcja na jednej stronie
+
+<p align="center">
+  <a href="./docs/manual/ClipOCR-Pro_Manual.pl.pptx?raw=true"><img src="./docs/manual/manual.pl.png" width="926" alt="Instrukcja ClipOCR-Pro na jednej stronie: zrzut Win+przeciągnięcie, szybkie OCR Win+Shift+przeciągnięcie, tłumaczenie tekstu Win+CapsLock, tłumaczenie obrazu z menu prawego przycisku myszy"></a>
+</p>
+
+*Kliknij obraz, aby pobrać dwustronicową instrukcję PowerPoint z pokazem (około 2,4 MB). Inne języki:* [한국어](./docs/manual/ClipOCR-Pro_Manual.ko.pptx?raw=true) · [English](./docs/manual/ClipOCR-Pro_Manual.en.pptx?raw=true)
 
 ## Zobacz, jak to działa
 

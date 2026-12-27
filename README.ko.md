@@ -2,6 +2,8 @@
 
 # 📸 ClipOCR-Pro: 업무 증빙 캡처, 다국어 OCR 및 실무 번역 지원 도구
 
+**[📘 사용법 한 장으로 보기](#한-장-사용법)** · **[🎬 1분 영상 보기](#사용-모습-보기)** · **[⬇️ 매뉴얼 PPT 받기](./docs/manual/ClipOCR-Pro_Manual.ko.pptx?raw=true)**
+
 <p align="center">
   <img src="./assets/clipocr_infographic.svg" width="950" alt="ClipOCR-Pro 아키텍처 및 핵심 성능 파이프라인 인포그래픽">
 </p>
@@ -11,6 +13,14 @@
 **ClipOCR-Pro**는 사내 업무 증빙 확인, 시스템 화면 비교·대사, 업무 가이드 작성 등 사무직 팀원들의 일상 오퍼레이션을 편리하게 개선하기 위해 개발된 실무 지원 도구입니다.
 
 사무/재무 오퍼레이션 현장에서는 ERP 화면, 은행 전표, 스캔 영수증 등을 캡처하여 서로 대조하거나 설명해야 하는 일이 매우 잦습니다. ClipOCR-Pro는 화면 캡처 후 이미지 내 텍스트를 바로 인식(OCR)해 수기 입력 없이 재활용할 수 있게 돕고, 한국어·영어·폴란드어 등 다국어 환경에서 즉시 번역할 수 있는 기능을 제공하여 팀원들의 업무 편의성을 실질적으로 높여줍니다.
+
+## 한 장 사용법
+
+<p align="center">
+  <a href="./docs/manual/ClipOCR-Pro_Manual.ko.pptx?raw=true"><img src="./docs/manual/manual.ko.png" width="926" alt="ClipOCR-Pro 한 장 사용법: 화면 캡처 Win+드래그, 바로 OCR Win+Shift+드래그, 텍스트 번역 Win+CapsLock, 이미지 번역은 우클릭 메뉴"></a>
+</p>
+
+*그림을 누르면 영상이 들어 있는 2장짜리 PowerPoint 파일(약 2.4MB)을 받습니다. 다른 언어:* [English](./docs/manual/ClipOCR-Pro_Manual.en.pptx?raw=true) · [Polski](./docs/manual/ClipOCR-Pro_Manual.pl.pptx?raw=true)
 
 ## 사용 모습 보기
 
