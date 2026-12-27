@@ -542,6 +542,12 @@ EstimateOutlookWebMailSize() {
         return
     }
 
+    ; The backup below must hold the user's own clipboard, not the image of an image translation.
+    if !RestoreImagePasteClipboard() {
+        ShowTimedTooltip("The clipboard is busy. Try again in a moment.")
+        return
+    }
+
     MAIL_SIZE_CHECK_RUNNING := true
     CLIPBOARD_OP_IN_PROGRESS := true
     Critical("On")
@@ -959,8 +965,11 @@ AllocClipboardGlobalFromBuffer(buf) {
     }
 }
 
-SetBitmapToClipboardLossless(pBitmap, &outSeq := 0) {
+; With expectedSeq, nothing is written when the clipboard changed since that sequence number was read.
+; outCleared tells a failed caller whether the previous content is already gone.
+SetBitmapToClipboardLossless(pBitmap, &outSeq := 0, expectedSeq := 0, &outCleared := false) {
     outSeq := 0
+    outCleared := false
     hDib := 0
     hPng := 0
     clipOpened := false
@@ -987,8 +996,11 @@ SetBitmapToClipboardLossless(pBitmap, &outSeq := 0) {
         clipOpened := OpenClipboardWithRetry()
         if !clipOpened
             throw Error("Could not open clipboard")
+        if (expectedSeq && DllCall("GetClipboardSequenceNumber", "UInt") != expectedSeq)
+            throw Error("Clipboard changed")
         if !DllCall("EmptyClipboard", "Int")
             throw Error("Could not empty clipboard")
+        outCleared := true
         if (hPng && pngFmt && DllCall("SetClipboardData", "UInt", pngFmt, "Ptr", hPng, "Ptr"))
             hPng := 0
         if !DllCall("SetClipboardData", "UInt", 8, "Ptr", hDib, "Ptr") ; CF_DIB = 8
