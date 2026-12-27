@@ -8,15 +8,32 @@
  * @returns {None}
  */
 GoogleImageTranslate(targetLang) {
-    global RightClickedHwnd
+    global RightClickedHwnd, CLIPBOARD_OP_IN_PROGRESS
     if !ClipWins.Has(RightClickedHwnd)
         return
     if !IsTextTranslateLangSupported(targetLang)
         targetLang := "ko"
     if !EnsureTranslationConsent()
         return
+    if CLIPBOARD_OP_IN_PROGRESS {
+        ToolTip("⚠️ 다른 클립보드 작업이 진행 중입니다. 잠시 후 다시 시도하세요.`r`n⚠️ The clipboard is busy. Try again in a moment.")
+        SetTimer(() => ToolTip(), -3000)
+        return
+    }
 
-    clipBackup := SafeClipboardBackup()
+    ; A second translation within the restore delay keeps the user's original clipboard, not the first image.
+    pending := PendingImagePaste()
+    SetTimer(RestoreImagePasteClipboard, 0)
+    if (IsObject(pending.backup) && DllCall("GetClipboardSequenceNumber", "UInt") == pending.seq) {
+        clipBackup := pending.backup, backupSeq := pending.seq
+    } else {
+        pending.backup := ""
+        ; The number must not move during the backup. Reading may render delayed data once, so try again.
+        loop 3 {
+            backupSeq := DllCall("GetClipboardSequenceNumber", "UInt")
+            clipBackup := SafeClipboardBackup()
+        } until DllCall("GetClipboardSequenceNumber", "UInt") == backupSeq
+    }
     if !clipBackup.ok {
         ToolTip("⚠️ 클립보드를 백업하지 못했습니다.`r`n⚠️ Could not back up clipboard.")
         SetTimer(() => ToolTip(), -3000)
@@ -24,16 +41,175 @@ GoogleImageTranslate(targetLang) {
     }
 
     pBitmap := ClipWins[RightClickedHwnd].pBitmap
+    imageSeq := 0
+    cleared := false
     try {
-        Gdip_SetBitmapToClipboard(pBitmap)
+        SetBitmapToClipboardLossless(pBitmap, &imageSeq, backupSeq, &cleared) ; throws when the clipboard cannot be written
+        if !imageSeq
+            throw Error("Clipboard changed")
+        pending.backup := clipBackup, pending.seq := imageSeq, pending.tries := 0
         Run("https://translate.google.com/?sl=auto&tl=" UriEncode(targetLang) "&op=images")
         ToolTip("🌐 구글 번역(이미지) 열기 중...`r`n🌐 Opening Google Image Translation...")
-        AutoPasteToGoogleTranslate(clipBackup)
+        AutoPasteToGoogleTranslate(imageSeq)
     } catch as e {
-        SafeClipboardRestore(clipBackup)
+        if imageSeq
+            RestoreImagePasteClipboard()
+        else if cleared {
+            ; Only undo our own write: anything another program put there since is the user's newer copy.
+            pending.backup := ""
+            clipSeq := DllCall("GetClipboardSequenceNumber", "UInt")
+            if (DllCall("User32\GetClipboardOwner", "Ptr") == A_ScriptHwnd) {
+                pending.backup := clipBackup, pending.seq := clipSeq, pending.tries := 0
+                RestoreImagePasteClipboard()
+            }
+        } else if IsObject(pending.backup)
+            SetTimer(RestoreImagePasteClipboard, -60000) ; nothing was written: the first image is still there
         ToolTip("⚠️ 이미지 번역 실행 실패: " ShortErrorMessage(e.Message) "`r`n⚠️ Image translation failed.")
         SetTimer(() => ToolTip(), -3500)
     }
+}
+
+/**
+ * 이미지 번역 동안 보관하는 원래 클립보드 (backup: 백업, seq: 그림을 넣은 직후의 클립보드 번호)
+ * The user's clipboard held while the captured image is on the clipboard.
+ */
+PendingImagePaste() {
+    static state := { backup: "", seq: 0, tries: 0 }
+    return state
+}
+
+/**
+ * 그림이 아직 클립보드에 있을 때만 원래 내용으로 되돌린다. 그사이 다른 것을 복사했으면 건드리지 않는다.
+ * 60초 뒤, 앱의 다른 클립보드 작업을 시작하기 직전, 앱을 끝낼 때 부른다.
+ * Puts the user's clipboard back only while our image is still on it. Called after 60 seconds,
+ * right before another clipboard operation of this app, and on exit.
+ * @returns {Boolean} false while the clipboard is busy and the user's content is still waiting
+ */
+RestoreImagePasteClipboard(*) {
+    prevCritical := Critical("On") ; a new translation must not replace the pending backup halfway through
+    try {
+        pending := PendingImagePaste()
+        if !IsObject(pending.backup)
+            return true
+        result := RestoreClipboardIfUnchanged(pending.backup, pending.seq)
+        ; Another program may hold the clipboard for a moment: try again while our image is still there.
+        if (result == "failed" && DllCall("GetClipboardSequenceNumber", "UInt") == pending.seq) {
+            pending.tries += 1
+            SetTimer(RestoreImagePasteClipboard, pending.tries > 5 ? -30000 : -2000)
+            return false
+        }
+        pending.backup := ""
+        return true
+    } finally {
+        Critical(prevCritical)
+    }
+}
+
+/**
+ * 종료할 때는 타이머가 더 돌지 않으므로 그 자리에서 잠깐 다시 시도한다.
+ * Timers no longer run on exit, so retry briefly in place.
+ */
+RestoreImagePasteClipboardOnExit() {
+    loop 5 {
+        if RestoreImagePasteClipboard()
+            return
+        Sleep(100)
+    }
+}
+
+/**
+ * 페이지가 그려지고 약 1초 동안 바뀌지 않을 때까지 기다린다 (최소 minMs, 최대 maxMs).
+ * Waits until the page is painted and has stayed the same for about a second.
+ * @returns {String} "ready", "timeout" or "inactive" (the user switched to another window)
+ */
+WaitForPagePaint(hwnd, minMs := 1500, maxMs := 8000) {
+    started := A_TickCount
+    previous := ""
+    sameCount := 0
+    awayCount := 0
+    loop {
+        Sleep(300)
+        elapsed := A_TickCount - started
+        ; A notification may take the focus for a moment; about a second away means the user left.
+        if !WinActive("ahk_id " hwnd) {
+            awayCount += 1
+            if (awayCount >= 4 || elapsed >= maxMs)
+                return "inactive"
+            sameCount := 0
+            continue
+        }
+        awayCount := 0
+        if (elapsed >= maxMs)
+            return "timeout"
+        try sample := SampleWindowBody(hwnd)
+        catch
+            continue
+        sameCount := (sample.painted && IsSameSample(sample.levels, previous)) ? sameCount + 1 : 0
+        previous := sample.levels
+        if (elapsed >= minMs && sameCount >= 3)
+            return "ready"
+    }
+}
+
+/**
+ * 창 가운데 부분을 작게 줄여 밝기 목록으로 만든다. 제목·주소줄과 아래쪽 안내 자리는 뺀다.
+ * Samples the middle of a window as a small grid of brightness levels.
+ */
+SampleWindowBody(hwnd) {
+    static cols := 32, rows := 18
+    WinGetPos(&winX, &winY, &winW, &winH, "ahk_id " hwnd)
+    area := (winX + winW // 10) "|" (winY + winH * 3 // 10) "|" (winW * 8 // 10) "|" (winH // 2)
+    pScreen := 0, pSmall := 0, graphics := 0
+    levels := [], low := 255, high := 0
+    try {
+        pScreen := Gdip_BitmapFromScreen(area)
+        if (pScreen <= 0)
+            throw Error("Screen sample failed")
+        pSmall := Gdip_CreateBitmap(cols, rows)
+        graphics := Gdip_GraphicsFromImage(pSmall)
+        Gdip_SetInterpolationMode(graphics, 6) ; HighQualityBilinear averages every source pixel
+        Gdip_DrawImage(graphics, pScreen, 0, 0, cols, rows, 0, 0, winW * 8 // 10, winH // 2)
+        loop rows {
+            y := A_Index - 1
+            loop cols {
+                argb := Gdip_GetPixel(pSmall, A_Index - 1, y)
+                level := (((argb >> 16) & 0xFF) * 3 + ((argb >> 8) & 0xFF) * 6 + (argb & 0xFF)) // 10
+                levels.Push(level)
+                low := Min(low, level), high := Max(high, level)
+            }
+        }
+    } finally {
+        if graphics
+            Gdip_DeleteGraphics(graphics)
+        if pSmall
+            Gdip_DisposeImage(pSmall)
+        if (pScreen > 0)
+            Gdip_DisposeImage(pScreen)
+    }
+    return { levels: levels, painted: high - low > 24 }
+}
+
+IsSameSample(levels, previous) {
+    if (!IsObject(previous) || previous.Length != levels.Length)
+        return false
+    for i, level in levels {
+        if (Abs(level - previous[i]) > 6)
+            return false
+    }
+    return true
+}
+
+/**
+ * 안내를 브라우저 창 왼쪽 아래에 띄운다. 권한 창(왼쪽 위)과 번역 결과를 가리지 않는다.
+ * Shows a tip at the bottom left of the browser, clear of the permission prompt and the result.
+ */
+ShowBrowserTip(hwnd, message, durationMs := 0) {
+    WinGetPos(&winX, &winY, , &winH, "ahk_id " hwnd)
+    prevCoord := CoordMode("ToolTip", "Screen")
+    try ToolTip(message, winX + 16, winY + winH - 64)
+    finally CoordMode("ToolTip", prevCoord)
+    if durationMs
+        SetTimer(() => ToolTip(), -durationMs)
 }
 
 IsGoogleTranslateWindow(hwnd, patterns) {
@@ -54,9 +230,12 @@ IsGoogleTranslateWindow(hwnd, patterns) {
 /**
  * 구글 번역 브라우저 창을 감지하고 활성화한 후 클립보드의 이미지를 자동으로 붙여넣는(Ctrl+V) RPA 루틴
  * Detects the active browser translation tab and automates clipboard paste (Ctrl+V) inputs.
+ * 브라우저가 클립보드 접근을 물으면 첫 붙여넣기는 실패하므로, 다시 붙여넣을 수 있게 그림을 60초 남겨 둔다.
+ * The first paste fails while the browser asks for clipboard access, so the image stays for 60 seconds.
+ * @param {Integer} imageSeq - 그림을 넣은 직후의 클립보드 번호 / Clipboard sequence number of our image
  * @returns {None}
  */
-AutoPasteToGoogleTranslate(clipBackup := "") {
+AutoPasteToGoogleTranslate(imageSeq) {
     SetTimer(_DoPaste, -1000)
 
     _DoPaste() {
@@ -65,6 +244,14 @@ AutoPasteToGoogleTranslate(clipBackup := "") {
         patterns := ["Google Translate", "Google 번역", "Tłumacz Google", "translate.google"]
         hwndTarget := 0
         loweredClips := []
+        pending := PendingImagePaste()
+        ; A newer translation took over, or the user already copied something else.
+        if (pending.seq != imageSeq || DllCall("GetClipboardSequenceNumber", "UInt") != imageSeq) {
+            if (pending.seq == imageSeq)
+                RestoreImagePasteClipboard()
+            return
+        }
+        keepImageMs := 60000
 
         try {
             activeHwnd := WinExist("A")
@@ -87,6 +274,7 @@ AutoPasteToGoogleTranslate(clipBackup := "") {
             }
 
             if !hwndTarget {
+                keepImageMs := 0
                 ToolTip(
                     "⚠️ 브라우저를 찾을 수 없습니다. 이미지 번역을 다시 실행해 주세요.`r`n⚠️ Browser not found. Please try image translation again.")
                 SetTimer(() => ToolTip(), -4000)
@@ -113,26 +301,49 @@ AutoPasteToGoogleTranslate(clipBackup := "") {
             if !IsGoogleTranslateWindow(WinExist("A"), patterns)
                 throw Error("Active window is not Google Translate")
 
-            Sleep(1500) ; Wait for page loading (1.5 seconds)
+            ShowBrowserTip(hwndTarget,
+                "🌐 페이지가 열리기를 기다리는 중...`r`n🌐 Waiting for the page to open...")
+            if (WaitForPagePaint(hwndTarget) == "inactive" || !WinActive("ahk_id " hwndTarget))
+                throw Error("Another window is in front")
+            if !IsGoogleTranslateWindow(WinExist("A"), patterns)
+                throw Error("Active window is not Google Translate")
+            ; Never paste something the user copied while the page was loading.
+            if (DllCall("GetClipboardSequenceNumber", "UInt") != imageSeq)
+                throw Error("Clipboard changed")
 
             ; Click the browser center to ensure page focus before pasting.
             WinGetPos(&winX, &winY, &winW, &winH, "ahk_id " hwndTarget)
             CoordMode("Mouse", "Screen")
             Click(winX + winW // 2, winY + winH // 2)
+            ; The click may have hit something else, or the user may have copied meanwhile: check once more.
+            if !IsGoogleTranslateWindow(WinExist("A"), patterns)
+                throw Error("Active window is not Google Translate")
+            if (DllCall("GetClipboardSequenceNumber", "UInt") != imageSeq)
+                throw Error("Clipboard changed")
             Send("^v")
             Sleep(300)
 
-            ToolTip("✅ 이미지 붙여넣기 완료!`r`n✅ Image pasted to Google Translate!")
-            SetTimer(() => ToolTip(), -3000)
+            ShowBrowserTip(hwndTarget,
+                "📋 그림을 보냈습니다. 번역이 안 보이면 브라우저에서 [허용]을 누르고 Ctrl+V를 한 번 더 누르세요.`r`n"
+                . "📋 Image sent. No translation? Click [Allow] in the browser, then press Ctrl+V again.", 10000)
         } catch as e {
-            ToolTip("⚠️ 이미지 붙여넣기 실패: " ShortErrorMessage(e.Message) "`r`n⚠️ Image paste failed.")
-            SetTimer(() => ToolTip(), -4000)
+            if (DllCall("GetClipboardSequenceNumber", "UInt") == imageSeq)
+                ToolTip("⚠️ 자동으로 붙여넣지 못했습니다. Google 번역 창에서 Ctrl+V를 누르세요. (" ShortErrorMessage(e.Message)
+                    ")`r`n⚠️ Could not paste automatically. Press Ctrl+V in the Google Translate window.")
+            else
+                ToolTip("⚠️ 이미지 붙여넣기 실패: " ShortErrorMessage(e.Message) "`r`n⚠️ Image paste failed.")
+            SetTimer(() => ToolTip(), -6000)
         } finally {
             for _, clipHwnd in loweredClips {
                 if WinExist("ahk_id " clipHwnd)
                     try WinSetAlwaysOnTop(true, "ahk_id " clipHwnd)
             }
-            SafeClipboardRestore(clipBackup)
+            if (pending.seq == imageSeq) {
+                if keepImageMs
+                    SetTimer(RestoreImagePasteClipboard, -keepImageMs)
+                else
+                    RestoreImagePasteClipboard()
+            }
         }
     }
 }
@@ -232,6 +443,13 @@ TranslateSelectedText(fromTray := false, httpFactory := 0, clipOps := 0) {
             ShowTimedTooltip("⚠️ 대상 창 프로세스를 확인할 수 없어 복사를 취소했습니다.`r`n⚠️ Could not verify target window process.", 2500)
             return
         }
+    }
+
+    ; The backup below must hold the user's own clipboard, not the image of an image translation.
+    if !RestoreImagePasteClipboard() {
+        ToolTip("⚠️ 다른 클립보드 작업이 진행 중입니다. 잠시 후 다시 시도하세요.`r`n⚠️ The clipboard is busy. Try again in a moment.")
+        SetTimer(() => ToolTip(), -3000)
+        return
     }
 
     ; Invalidate any previous in-flight translation immediately before activating sourceHwnd,

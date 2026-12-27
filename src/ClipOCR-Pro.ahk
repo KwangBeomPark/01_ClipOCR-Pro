@@ -299,6 +299,7 @@ AppCleanup(*) {
     global APP_GDIP_TOKEN, TEMP_FILES, CLIP_TOOLBAR_GUI
     try DisarmCaptureReleaseTracking()
     try CleanupActiveOcrResources()
+    try RestoreImagePasteClipboardOnExit()
     try {
         if IsObject(CLIP_TOOLBAR_GUI)
             CLIP_TOOLBAR_GUI.Destroy()
@@ -507,7 +508,7 @@ Tray.Add("📸 Capture (Win+Left-Drag)", StartTrayCapture)
 Tray.Add("🔤 Instant OCR (Win+Shift+Drag)", (*) => InstantOcrCapture(true))
 TRAY_TEXT_TRANSLATE_ITEM := "🌐 Translate Selected Text (" GetTextTranslateHotkeyLabel(TEXT_TRANSLATE_HOTKEY) ")"
 Tray.Add(TRAY_TEXT_TRANSLATE_ITEM, (*) => TranslateSelectedText(true))
-Tray.Add("⚙️ Preferences & About", (*) => ShowDashboardDialog())
+Tray.Add("⚙️ Preferences && About", (*) => ShowDashboardDialog())
 Tray.Add()
 Tray.Add("📐 Sort All Clips (Ctrl+Left)", (*) => SCW_SortCascade())
 Tray.Add("🔽 Minimize All (Ctrl+Up)", (*) => SCW_MinimizeAll())
@@ -605,7 +606,7 @@ ClipMenu.Add("📐 16. Sort All Clips (Ctrl+Left)", (*) => SCW_SortCascade())
 ClipMenu.Add("🔽 17. Minimize All (Ctrl+Up)", (*) => SCW_MinimizeAll())
 ClipMenu.Add("🔼 18. Restore All (Ctrl+Down)", (*) => SCW_RestoreAll())
 ClipMenu.Add("❌ 19. Close All Clips (Ctrl+Esc)", (*) => SCW_CloseAll())
-ClipMenu.Add("⚙️ 20. Preferences & About", (*) => ShowDashboardDialog())
+ClipMenu.Add("⚙️ 20. Preferences && About", (*) => ShowDashboardDialog())
 
 ; ── Startup welcome tooltip (skipped on first launch when the Quick Start card is shown) ──
 showQuickStart := ShouldShowQuickStartCard()

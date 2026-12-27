@@ -28,7 +28,7 @@ W codziennej pracy administracyjnej i finansowej pracownicy często tworzą zrzu
   <img src="./assets/clipocr-demo.en.gif" width="926" alt="Demo ClipOCR-Pro z angielskimi napisami: zrzut ekranu i oznaczenia, układanie kilku zrzutów, szybki OCR, tłumaczenie obrazu i tekstu">
 </p>
 
-*Około minuty, nagranie na przykładowej fakturze, z napisami po angielsku; czas oczekiwania przyspieszono. OCR działa na Twoim komputerze; obraz lub tekst trafia do Google tylko wtedy, gdy uruchomisz tłumaczenie. Jeśli przeglądarka zapyta o dostęp do schowka w Tłumaczu Google, zezwól na niego, aby obraz wkleił się automatycznie.*
+*Około minuty, nagranie na przykładowej fakturze, z napisami po angielsku; czas oczekiwania przyspieszono. OCR działa na Twoim komputerze; obraz lub tekst trafia do Google tylko wtedy, gdy uruchomisz tłumaczenie. Jeśli przeglądarka zapyta o dostęp do schowka w Tłumaczu Google, zezwól na niego i jeszcze raz naciśnij Ctrl+V; potem obrazy będą wklejane automatycznie.*
 
 ## Główne funkcje
 

@@ -89,6 +89,11 @@ foreach ($include in @(
     Assert-Project (Test-Path -LiteralPath (Join-Path $repoRoot "src\$include") -PathType Leaf) "Missing module file: src\$include"
 }
 
+# A single & in a menu label is an accelerator marker and disappears on screen; it must be written as &&.
+foreach ($menuLabel in [regex]::Matches($main, '(?m)^\s*(?:Tray|\w*Menu)\.Add\([^"\r\n]*"([^"]*)"')) {
+    Assert-Project ($menuLabel.Groups[1].Value.Replace('&&', '') -notmatch '&') "Menu label hides its '&' (write '&&'): $($menuLabel.Groups[1].Value)"
+}
+
 foreach ($fnOnlyModule in @(
     "ClipboardSafety.ahk",
     "AnnotationTools.ahk",
