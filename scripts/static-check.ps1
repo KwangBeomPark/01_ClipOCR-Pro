@@ -229,6 +229,20 @@ Assert-Project ($null -ne $signIsccCall -and ($signIsccArgTexts -contains '"/DSi
 Assert-Project ($publishText -notmatch (Get-NativeCallPattern 'git' '(?:commit|add)')) "Publish script must not create commits."
 Assert-Project (Test-Path -LiteralPath (Join-Path $repoRoot "docs\OCR_PACKAGING.md") -PathType Leaf) "OCR deployment guide is missing."
 
+# A click on a github.com address of a PowerPoint file, relative ones included, ends in
+# "Error loading page": GitHub opens it as a page. Only the raw address downloads it.
+$rawAddress = "https://raw.githubusercontent.com/KwangBeomPark/01_ClipOCR-Pro/main/"
+foreach ($readme in "README.md", "README.ko.md", "README.pl.md") {
+    $readmeText = [IO.File]::ReadAllText((Join-Path $repoRoot $readme), [Text.Encoding]::UTF8)
+    $manualLinks = @([regex]::Matches($readmeText, '(?:\]\(|href=")([^)"\s]+\.pptx?(?:[?#][^)"\s]*)?)[)"]') | ForEach-Object { $_.Groups[1].Value })
+    Assert-Project ($manualLinks.Count -gt 0) "$readme has no link to the PowerPoint manual."
+    foreach ($manualLink in $manualLinks) {
+        $isRaw = $manualLink.StartsWith($rawAddress, [StringComparison]::Ordinal)
+        Assert-Project $isRaw "PowerPoint link in $readme must start with ${rawAddress}: $manualLink"
+        if ($isRaw) { Assert-Project (Test-Path -LiteralPath (Join-Path $repoRoot $manualLink.Substring($rawAddress.Length)) -PathType Leaf) "Broken link in ${readme}: $manualLink" }
+    }
+}
+
 if ($failures.Count -gt 0) {
     # Write-Error would become terminating under $ErrorActionPreference = "Stop" and hide the rest.
     foreach ($failure in $failures) {

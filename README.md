@@ -2,7 +2,7 @@
 
 # 📸 ClipOCR-Pro: Office Screen Capture, Multi-Language OCR & Translation Assistant
 
-**[📘 One-page guide](#one-page-guide)** · **[🎬 1-minute demo](#see-it-in-action)** · **[⬇️ Download the manual (PPT)](./docs/manual/ClipOCR-Pro_Manual.en.pptx?raw=true)**
+**[📘 One-page guide](#one-page-guide)** · **[🎬 1-minute demo](#see-it-in-action)** · **[⬇️ Download the manual (PPT)](https://raw.githubusercontent.com/KwangBeomPark/01_ClipOCR-Pro/main/docs/manual/ClipOCR-Pro_Manual.en.pptx)**
 
 <p align="center">
   <img src="./assets/clipocr_infographic.svg" width="950" alt="ClipOCR-Pro Technical Architecture and Key Performance Pipeline">
@@ -17,10 +17,10 @@ In routine administration, finance, and operations work, team members frequently
 ## One-Page Guide
 
 <p align="center">
-  <a href="./docs/manual/ClipOCR-Pro_Manual.en.pptx?raw=true"><img src="./docs/manual/manual.en.png" width="926" alt="ClipOCR-Pro one-page guide: capture with Win+drag, instant OCR with Win+Shift+drag, translate text with Win+CapsLock, translate images from the right-click menu"></a>
+  <a href="https://raw.githubusercontent.com/KwangBeomPark/01_ClipOCR-Pro/main/docs/manual/ClipOCR-Pro_Manual.en.pptx"><img src="./docs/manual/manual.en.png" width="926" alt="ClipOCR-Pro one-page guide: capture with Win+drag, instant OCR with Win+Shift+drag, translate text with Win+CapsLock, translate images from the right-click menu"></a>
 </p>
 
-*Click the picture to download the two-slide PowerPoint manual with the demo (about 2.4 MB). Other languages:* [한국어](./docs/manual/ClipOCR-Pro_Manual.ko.pptx?raw=true) · [Polski](./docs/manual/ClipOCR-Pro_Manual.pl.pptx?raw=true)
+*Click the picture to download the two-slide PowerPoint manual with the demo (about 2.4 MB). Other languages:* [한국어](https://raw.githubusercontent.com/KwangBeomPark/01_ClipOCR-Pro/main/docs/manual/ClipOCR-Pro_Manual.ko.pptx) · [Polski](https://raw.githubusercontent.com/KwangBeomPark/01_ClipOCR-Pro/main/docs/manual/ClipOCR-Pro_Manual.pl.pptx)
 
 ## See It in Action
 

@@ -2,7 +2,7 @@
 
 # 📸 ClipOCR-Pro: Przechwytywanie ekranu, wielojęzyczny OCR i asystent tłumaczeń
 
-**[📘 Instrukcja na jednej stronie](#instrukcja-na-jednej-stronie)** · **[🎬 Pokaz (1 minuta)](#zobacz-jak-to-działa)** · **[⬇️ Pobierz instrukcję (PPT)](./docs/manual/ClipOCR-Pro_Manual.pl.pptx?raw=true)**
+**[📘 Instrukcja na jednej stronie](#instrukcja-na-jednej-stronie)** · **[🎬 Pokaz (1 minuta)](#zobacz-jak-to-działa)** · **[⬇️ Pobierz instrukcję (PPT)](https://raw.githubusercontent.com/KwangBeomPark/01_ClipOCR-Pro/main/docs/manual/ClipOCR-Pro_Manual.pl.pptx)**
 
 <p align="center">
   <img src="./assets/clipocr_infographic.svg" width="950" alt="ClipOCR-Pro - Architektura techniczna i kluczowa wydajność">
@@ -17,10 +17,10 @@ W codziennej pracy administracyjnej i finansowej pracownicy często tworzą zrzu
 ## Instrukcja na jednej stronie
 
 <p align="center">
-  <a href="./docs/manual/ClipOCR-Pro_Manual.pl.pptx?raw=true"><img src="./docs/manual/manual.pl.png" width="926" alt="Instrukcja ClipOCR-Pro na jednej stronie: zrzut Win+przeciągnięcie, szybkie OCR Win+Shift+przeciągnięcie, tłumaczenie tekstu Win+CapsLock, tłumaczenie obrazu z menu prawego przycisku myszy"></a>
+  <a href="https://raw.githubusercontent.com/KwangBeomPark/01_ClipOCR-Pro/main/docs/manual/ClipOCR-Pro_Manual.pl.pptx"><img src="./docs/manual/manual.pl.png" width="926" alt="Instrukcja ClipOCR-Pro na jednej stronie: zrzut Win+przeciągnięcie, szybkie OCR Win+Shift+przeciągnięcie, tłumaczenie tekstu Win+CapsLock, tłumaczenie obrazu z menu prawego przycisku myszy"></a>
 </p>
 
-*Kliknij obraz, aby pobrać dwustronicową instrukcję PowerPoint z pokazem (około 2,4 MB). Inne języki:* [한국어](./docs/manual/ClipOCR-Pro_Manual.ko.pptx?raw=true) · [English](./docs/manual/ClipOCR-Pro_Manual.en.pptx?raw=true)
+*Kliknij obraz, aby pobrać dwustronicową instrukcję PowerPoint z pokazem (około 2,4 MB). Inne języki:* [한국어](https://raw.githubusercontent.com/KwangBeomPark/01_ClipOCR-Pro/main/docs/manual/ClipOCR-Pro_Manual.ko.pptx) · [English](https://raw.githubusercontent.com/KwangBeomPark/01_ClipOCR-Pro/main/docs/manual/ClipOCR-Pro_Manual.en.pptx)
 
 ## Zobacz, jak to działa
 
