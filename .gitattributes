@@ -5,6 +5,7 @@
 
 *.png binary
 *.gif binary
+*.pptx binary
 *.ico binary
 *.jpg binary
 *.cer binary
